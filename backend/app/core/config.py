@@ -1,0 +1,87 @@
+"""Centralized configuration for LexiLight loaded from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping
+
+from dotenv import load_dotenv
+
+from app.core.exceptions import ConfigurationError
+
+
+def _parse_float(env: Mapping[str, str], key: str, default: float) -> float:
+    raw = env.get(key)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ConfigurationError(f"Invalid float value for {key}: {raw!r}") from exc
+
+
+def _parse_int(env: Mapping[str, str], key: str, default: int) -> int:
+    raw = env.get(key)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ConfigurationError(f"Invalid integer value for {key}: {raw!r}") from exc
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Typed runtime settings for LexiLight Phase 1."""
+
+    sarvam_api_key: str = field(default="", repr=False)
+    sarvam_base_url: str = "https://api.sarvam.ai/v1"
+    sarvam_model: str = "sarvam-105b"
+    ai_timeout_seconds: float = 60.0
+    ai_max_provider_retries: int = 2
+    ai_max_json_retries: int = 1
+    book_spending_limit_usd: float = 2.00
+    user_spending_limit_usd: float = 10.00
+    sarvam_input_cost_per_1m_usd: float = 0.50
+    sarvam_output_cost_per_1m_usd: float = 1.50
+    log_level: str = "INFO"
+    output_dir: Path = Path("backend/outputs")
+
+    def validate_for_live_ai(self) -> None:
+        """Ensure required AI credentials and limits are configured before live calls."""
+        if not self.sarvam_api_key or self.sarvam_api_key == "your_sarvam_api_key_here":
+            raise ConfigurationError(
+                "SARVAM_API_KEY is not configured. Set it in your environment or .env file."
+            )
+        if self.book_spending_limit_usd <= 0:
+            raise ConfigurationError("BOOK_SPENDING_LIMIT_USD must be positive.")
+        if self.user_spending_limit_usd <= 0:
+            raise ConfigurationError("USER_SPENDING_LIMIT_USD must be positive.")
+
+    @classmethod
+    def from_env(cls, env_file: Path | str | None = None) -> Settings:
+        """Load settings from optional .env file and current environment variables."""
+        if env_file is not None:
+            load_dotenv(dotenv_path=Path(env_file), override=False)
+        else:
+            default_env = Path(".env")
+            if default_env.exists():
+                load_dotenv(dotenv_path=default_env, override=False)
+
+        env = os.environ
+        return cls(
+            sarvam_api_key=env.get("SARVAM_API_KEY", "").strip(),
+            sarvam_base_url=env.get("SARVAM_BASE_URL", "https://api.sarvam.ai/v1").strip().rstrip("/"),
+            sarvam_model=env.get("SARVAM_MODEL", "sarvam-105b").strip(),
+            ai_timeout_seconds=_parse_float(env, "AI_TIMEOUT_SECONDS", 60.0),
+            ai_max_provider_retries=_parse_int(env, "AI_MAX_PROVIDER_RETRIES", 2),
+            ai_max_json_retries=_parse_int(env, "AI_MAX_JSON_RETRIES", 1),
+            book_spending_limit_usd=_parse_float(env, "BOOK_SPENDING_LIMIT_USD", 2.00),
+            user_spending_limit_usd=_parse_float(env, "USER_SPENDING_LIMIT_USD", 10.00),
+            sarvam_input_cost_per_1m_usd=_parse_float(env, "SARVAM_INPUT_COST_PER_1M_USD", 0.50),
+            sarvam_output_cost_per_1m_usd=_parse_float(env, "SARVAM_OUTPUT_COST_PER_1M_USD", 1.50),
+            log_level=env.get("LOG_LEVEL", "INFO").strip().upper(),
+            output_dir=Path(env.get("LEXILIGHT_OUTPUT_DIR", "backend/outputs").strip()),
+        )

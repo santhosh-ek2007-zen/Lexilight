@@ -1,0 +1,1 @@
+"""LexiLight backend application package."""
