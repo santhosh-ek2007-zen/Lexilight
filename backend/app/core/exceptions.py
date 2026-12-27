@@ -1,4 +1,4 @@
-"""Typed exception hierarchy for LexiLight Phase 1 pipelines."""
+"""Typed exception hierarchy for LexiLight Phase 1 & Phase 2."""
 
 from __future__ import annotations
 
@@ -37,3 +37,23 @@ class SpendingLimitExceededError(LexiLightError):
 
 class PipelineError(LexiLightError):
     """Raised when a pipeline stage cannot safely proceed."""
+
+
+class AuthenticationError(LexiLightError):
+    """Raised when credentials or JWT tokens are invalid."""
+
+
+class ResourceNotFoundError(LexiLightError):
+    """Raised when a requested resource does not exist."""
+
+
+class OwnershipError(LexiLightError):
+    """Raised when a user attempts to access or modify another user's resource."""
+
+
+class ConflictError(LexiLightError):
+    """Raised on duplicate registration or invalid concurrent state transitions."""
+
+
+class StorageValidationError(LexiLightError):
+    """Raised when an uploaded file fails type, size, or content validation."""

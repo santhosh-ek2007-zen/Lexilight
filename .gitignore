@@ -11,5 +11,10 @@ venv/
 .env.local
 *.env
 
-# Generated Phase 1 Outputs
+# Generated Phase 1 & Phase 2 Outputs / Private Uploads
 **/outputs/
+**/private_storage/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/

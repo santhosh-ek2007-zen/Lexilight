@@ -1,6 +1,7 @@
 """Centralized configuration for LexiLight loaded from environment variables."""
 
 from __future__ import annotations
+
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,9 @@ from app.core.exceptions import ConfigurationError
 
 
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parents[2] / "outputs"
+DEFAULT_PRIVATE_STORAGE_DIR = Path(__file__).resolve().parents[2] / "private_storage"
+
+
 def _parse_float(env: Mapping[str, str], key: str, default: float) -> float:
     raw = env.get(key)
     if raw is None or raw.strip() == "":
@@ -32,10 +36,18 @@ def _parse_int(env: Mapping[str, str], key: str, default: int) -> int:
         raise ConfigurationError(f"Invalid integer value for {key}: {raw!r}") from exc
 
 
+def _parse_csv(env: Mapping[str, str], key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    raw = env.get(key)
+    if raw is None or raw.strip() == "":
+        return default
+    items = tuple(item.strip() for item in raw.split(",") if item.strip())
+    return items or default
+
+
 @dataclass(frozen=True)
 class Settings:
-    """Typed runtime settings for LexiLight Phase 1."""
-    
+    """Typed runtime settings for LexiLight Phase 1 & Phase 2."""
+
     sarvam_api_key: str = field(default="", repr=False)
     sarvam_base_url: str = "https://api.sarvam.ai/v1"
     sarvam_model: str = "sarvam-105b"
@@ -48,6 +60,28 @@ class Settings:
     sarvam_output_cost_per_1m_usd: float = 1.50
     log_level: str = "INFO"
     output_dir: Path = DEFAULT_OUTPUT_DIR
+
+    # Phase 2 Backend & Storage Settings
+    database_url: str = field(
+        default="postgresql+psycopg://postgres:postgres@localhost:5432/lexilight",
+        repr=False,
+    )
+    jwt_secret_key: str = field(
+        default="lexilight-dev-secret-change-in-production",
+        repr=False,
+    )
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 1440
+    private_storage_dir: Path = DEFAULT_PRIVATE_STORAGE_DIR
+    max_upload_size_mb: int = 25
+    cors_origins: tuple[str, ...] = (
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    )
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.max_upload_size_mb * 1024 * 1024
 
     def validate_for_live_ai(self) -> None:
         """Ensure required AI credentials and limits are configured before live calls."""
@@ -66,12 +100,14 @@ class Settings:
         if env_file is not None:
             load_dotenv(dotenv_path=Path(env_file), override=False)
         else:
-            default_env = Path(".env")
-            if default_env.exists():
-                load_dotenv(dotenv_path=default_env, override=False)
+            for candidate in (Path(".env"), Path(__file__).resolve().parents[2] / ".env"):
+                if candidate.exists():
+                    load_dotenv(dotenv_path=candidate, override=False)
+                    break
 
         env = os.environ
         raw_output_dir = env.get("LEXILIGHT_OUTPUT_DIR", "").strip()
+        raw_storage_dir = env.get("PRIVATE_STORAGE_DIR", "").strip()
         return cls(
             sarvam_api_key=env.get("SARVAM_API_KEY", "").strip(),
             sarvam_base_url=env.get("SARVAM_BASE_URL", "https://api.sarvam.ai/v1").strip().rstrip("/"),
@@ -85,4 +121,23 @@ class Settings:
             sarvam_output_cost_per_1m_usd=_parse_float(env, "SARVAM_OUTPUT_COST_PER_1M_USD", 1.50),
             log_level=env.get("LOG_LEVEL", "INFO").strip().upper(),
             output_dir=Path(raw_output_dir) if raw_output_dir else DEFAULT_OUTPUT_DIR,
+            database_url=env.get(
+                "DATABASE_URL",
+                "postgresql+psycopg://postgres:postgres@localhost:5432/lexilight",
+            ).strip(),
+            jwt_secret_key=env.get(
+                "JWT_SECRET_KEY",
+                "lexilight-dev-secret-change-in-production",
+            ).strip(),
+            jwt_algorithm=env.get("JWT_ALGORITHM", "HS256").strip(),
+            jwt_expire_minutes=_parse_int(env, "JWT_EXPIRE_MINUTES", 1440),
+            private_storage_dir=(
+                Path(raw_storage_dir) if raw_storage_dir else DEFAULT_PRIVATE_STORAGE_DIR
+            ),
+            max_upload_size_mb=_parse_int(env, "MAX_UPLOAD_SIZE_MB", 25),
+            cors_origins=_parse_csv(
+                env,
+                "CORS_ORIGINS",
+                ("http://localhost:5173", "http://127.0.0.1:5173"),
+            ),
         )
