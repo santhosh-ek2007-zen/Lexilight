@@ -22,7 +22,7 @@ if str(_BACKEND_DIR) not in sys.path:
 
 from app.ai.gateway import AIGateway
 from app.core.config import Settings
-from app.core.exceptions import LexiLightError, PipelineError
+from app.core.exceptions import AIProviderError, AIValidationError, LexiLightError, PipelineError
 from app.core.logging import configure_logging, get_logger
 from app.pipelines.chapter_detection import (
     ChapterBoundary,
@@ -163,7 +163,7 @@ def render_reader_markdown(report: dict[str, Any]) -> str:
             ]
         )
 
-    lp = report["learning_pack"]
+    lp = report.get("learning_pack")
     if lp:
         lines.extend(["## Active Recall Questions (3)", ""])
         for q in lp["recall_questions"]:
@@ -187,6 +187,15 @@ def render_reader_markdown(report: dict[str, Any]) -> str:
                 f"**Principles to apply:** {', '.join(cs['key_principles_to_apply'])}",
                 "",
                 f"**Response guidance:** {cs['sample_response_guidance']}",
+                "",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "## Learning Pack Unavailable",
+                "",
+                "> Active recall questions and case study could not be generated for this run.",
                 "",
             ]
         )
@@ -293,15 +302,23 @@ def run_chapter_pipeline(
         user_id=user_id,
     )
 
-    learning_pack = generate_learning_pack(
-        chapter_index=selected_boundary.chapter_index,
-        chapter_title=selected_boundary.title,
-        verified_lessons=verification.verified_lessons,
-        gateway=gateway,
-        book_id=resolved_book_id,
-        user_id=user_id,
-        episode=story_outcome.episode,
-    )
+    try:
+        learning_pack = generate_learning_pack(
+            chapter_index=selected_boundary.chapter_index,
+            chapter_title=selected_boundary.title,
+            verified_lessons=verification.verified_lessons,
+            gateway=gateway,
+            book_id=resolved_book_id,
+            user_id=user_id,
+            episode=story_outcome.episode,
+        )
+    except (AIProviderError, AIValidationError) as exc:
+        _LOGGER.warning(
+            "Learning pack generation failed for Chapter %d; continuing without learning pack: %s",
+            selected_boundary.chapter_index,
+            exc,
+        )
+        learning_pack = None
 
     bible_manager.save(out_root)
 
@@ -322,7 +339,7 @@ def run_chapter_pipeline(
         "lesson_extraction": extraction.model_dump(),
         "lesson_verification": verification.model_dump(),
         "story_outcome": story_outcome.model_dump(),
-        "learning_pack": learning_pack.model_dump(),
+        "learning_pack": learning_pack.model_dump() if learning_pack is not None else None,
         "telemetry": {
             "total_calls": len(telemetry_dicts),
             "total_tokens": total_tokens,
@@ -398,13 +415,15 @@ def main(argv: list[str] | None = None) -> int:
 
     status = report["story_outcome"]["status"]
     ch = report["chapter"]
+    lp = report.get("learning_pack")
+    recall_count = len(lp["recall_questions"]) if lp is not None else 0
     print(
         f"\nLexiLight Phase 1 complete for Chapter {ch['chapter_index']} ({ch['title']}) "
         f"— status: {status}"
     )
     print(
         f"Verified lessons: {len(report['lesson_verification']['verified_lessons'])}, "
-        f"Recall questions: {len(report['learning_pack']['recall_questions'])}, "
+        f"Recall questions: {recall_count}, "
         f"Total tokens: {report['telemetry']['total_tokens']}, "
         f"Est. cost: ${report['telemetry']['total_estimated_cost_usd']:.6f}"
     )

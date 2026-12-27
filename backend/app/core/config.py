@@ -1,7 +1,6 @@
 """Centralized configuration for LexiLight loaded from environment variables."""
 
 from __future__ import annotations
-
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +11,7 @@ from dotenv import load_dotenv
 from app.core.exceptions import ConfigurationError
 
 
+DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parents[2] / "outputs"
 def _parse_float(env: Mapping[str, str], key: str, default: float) -> float:
     raw = env.get(key)
     if raw is None or raw.strip() == "":
@@ -35,7 +35,7 @@ def _parse_int(env: Mapping[str, str], key: str, default: int) -> int:
 @dataclass(frozen=True)
 class Settings:
     """Typed runtime settings for LexiLight Phase 1."""
-
+    
     sarvam_api_key: str = field(default="", repr=False)
     sarvam_base_url: str = "https://api.sarvam.ai/v1"
     sarvam_model: str = "sarvam-105b"
@@ -47,7 +47,7 @@ class Settings:
     sarvam_input_cost_per_1m_usd: float = 0.50
     sarvam_output_cost_per_1m_usd: float = 1.50
     log_level: str = "INFO"
-    output_dir: Path = Path("backend/outputs")
+    output_dir: Path = DEFAULT_OUTPUT_DIR
 
     def validate_for_live_ai(self) -> None:
         """Ensure required AI credentials and limits are configured before live calls."""
@@ -71,6 +71,7 @@ class Settings:
                 load_dotenv(dotenv_path=default_env, override=False)
 
         env = os.environ
+        raw_output_dir = env.get("LEXILIGHT_OUTPUT_DIR", "").strip()
         return cls(
             sarvam_api_key=env.get("SARVAM_API_KEY", "").strip(),
             sarvam_base_url=env.get("SARVAM_BASE_URL", "https://api.sarvam.ai/v1").strip().rstrip("/"),
@@ -83,5 +84,5 @@ class Settings:
             sarvam_input_cost_per_1m_usd=_parse_float(env, "SARVAM_INPUT_COST_PER_1M_USD", 0.50),
             sarvam_output_cost_per_1m_usd=_parse_float(env, "SARVAM_OUTPUT_COST_PER_1M_USD", 1.50),
             log_level=env.get("LOG_LEVEL", "INFO").strip().upper(),
-            output_dir=Path(env.get("LEXILIGHT_OUTPUT_DIR", "backend/outputs").strip()),
+            output_dir=Path(raw_output_dir) if raw_output_dir else DEFAULT_OUTPUT_DIR,
         )

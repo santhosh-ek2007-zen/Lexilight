@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from unittest.mock import patch
+
+from app.core.exceptions import AIProviderError
 from app.pipelines.learning_generation import generate_learning_pack
-from scripts.process_book import run_chapter_pipeline
+from scripts.process_book import main, run_chapter_pipeline
 from tests.conftest import ScriptedMockProvider, make_gateway, make_json_response
 from tests.test_story_generation_and_verification import (
     _episode_payload,
@@ -204,3 +207,74 @@ def test_process_book_end_to_end_validated_and_fallback(
     assert "Verified Lesson Fallback" in preview_md
     saved_json = json.loads((out_fail / "chapter_01_result.json").read_text(encoding="utf-8"))
     assert saved_json["story_outcome"]["human_review_required"] is True
+
+
+def test_process_book_handles_failing_learning_pack_gracefully(
+    sample_book_pdf: Path, test_settings, tmp_path: Path, capsys
+) -> None:
+    no_retry_settings = type(test_settings)(
+        **{
+            **test_settings.__dict__,
+            "ai_max_provider_retries": 0,
+            "ai_max_json_retries": 0,
+        }
+    )
+    provider = ScriptedMockProvider(
+        [
+            make_json_response(_lesson_extraction_payload()),
+            make_json_response(_lesson_semantic_payload()),
+            make_json_response(_episode_payload(passage_in_text=True)),
+            make_json_response(_semantic_pass()),
+            AIProviderError("Learning generation failed"),
+        ]
+    )
+    gateway = make_gateway(no_retry_settings, provider)
+    out_dir = tmp_path / "out_no_learning"
+
+    report = run_chapter_pipeline(
+        pdf_path=sample_book_pdf,
+        gateway=gateway,
+        settings=no_retry_settings,
+        chapter_index=1,
+        auto_confirm=True,
+        output_dir=out_dir,
+        book_id="atomic_no_lp",
+        user_id="reader_1",
+    )
+
+    assert report["story_outcome"]["status"] == "validated"
+    assert report["learning_pack"] is None
+    assert (out_dir / "chapter_01_result.json").exists()
+    assert (out_dir / "chapter_01_telemetry.json").exists()
+    preview_md = (out_dir / "chapter_01_reader_preview.md").read_text(encoding="utf-8")
+    assert "Learning Pack Unavailable" in preview_md
+
+    # Verify CLI main() also handles learning_pack=None without crashing
+    provider_cli = ScriptedMockProvider(
+        [
+            make_json_response(_lesson_extraction_payload()),
+            make_json_response(_lesson_semantic_payload()),
+            make_json_response(_episode_payload(passage_in_text=True)),
+            make_json_response(_semantic_pass()),
+            AIProviderError("Learning generation failed"),
+        ]
+    )
+    out_cli = tmp_path / "out_cli_no_lp"
+    with (
+        patch("scripts.process_book.Settings.from_env", return_value=no_retry_settings),
+        patch("scripts.process_book.AIGateway", return_value=make_gateway(no_retry_settings, provider_cli)),
+    ):
+        exit_code = main(
+            [
+                "--pdf",
+                str(sample_book_pdf),
+                "--chapter",
+                "1",
+                "--auto-confirm",
+                "--output-dir",
+                str(out_cli),
+            ]
+        )
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "Recall questions: 0" in captured.out

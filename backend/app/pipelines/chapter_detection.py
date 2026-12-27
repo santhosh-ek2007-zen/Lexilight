@@ -76,6 +76,15 @@ def _clean_heading_title(raw_line: str, next_line: str | None = None) -> str:
         title = f"{title}: {next_line.strip()}"
     return title
 
+def _heading_key(title: str) -> str:
+    match = re.match(
+        rf"^(chapter|lesson|habit|principle|rule)\s+(\d+|[IVXLCDM]+|{_NUMBER_WORDS})\b",
+        title.strip(),
+        re.IGNORECASE,
+    )
+    if match:
+        return f"{match.group(1).lower()} {match.group(2).lower()}"
+    return re.sub(r"\s+", " ", title).strip().lower()
 
 def detect_chapters(book: ExtractedBook) -> list[ChapterBoundary]:
     """Detect candidate chapter boundaries across an extracted book."""
@@ -119,6 +128,13 @@ def detect_chapters(book: ExtractedBook) -> list[ChapterBoundary]:
                         (page.page_number, _clean_heading_title(line, next_line), "high")
                     )
                     break
+                
+    unique = []
+    for cand in candidates:
+        if unique and _heading_key(cand[1]) == _heading_key(unique[-1][1]):
+            continue
+        unique.append(cand)
+    candidates = unique
 
     if not candidates:
         non_empty = [p.page_number for p in book.pages if not p.is_empty]

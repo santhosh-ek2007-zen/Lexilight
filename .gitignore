@@ -12,4 +12,4 @@ venv/
 *.env
 
 # Generated Phase 1 Outputs
-backend/outputs/
+**/outputs/

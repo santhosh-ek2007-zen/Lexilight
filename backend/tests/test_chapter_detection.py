@@ -104,3 +104,22 @@ def test_manual_boundary_edits_and_validation(sample_book_pdf: Path) -> None:
             detected,
             edits=[{"action": "update", "chapter_index": 2, "end_page": 99}],
         )
+
+
+def test_detect_chapters_collapses_running_headers(tmp_path: Path) -> None:
+    pdf_path = create_pdf_from_pages(
+        tmp_path / "running_headers.pdf",
+        [
+            ["Chapter 1: Foundations", "Opening paragraph on page 1."],
+            ["CHAPTER 1", "Continuation on page 2."],
+            ["chapter 1: Foundations", "Continuation on page 3."],
+            ["Chapter 2: Execution", "Opening paragraph on page 4."],
+            ["Chapter 2", "Continuation on page 5."],
+        ],
+    )
+    book = extract_pdf(pdf_path)
+    chapters = detect_chapters(book)
+
+    assert [(c.start_page, c.end_page) for c in chapters] == [(1, 3), (4, 5)]
+    assert len(chapters) == 2
+

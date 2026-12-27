@@ -15,7 +15,7 @@ from app.ai.schemas.story import (
     StorySemanticVerificationOutput,
     StoryVerificationResult,
 )
-from app.core.exceptions import AIValidationError, PipelineError
+from app.core.exceptions import AIProviderError, AIValidationError, PipelineError
 from app.core.logging import get_logger
 from app.pipelines.lesson_verification import normalize_for_quote_match
 from app.pipelines.story_bible import StoryBibleManager
@@ -222,14 +222,15 @@ def generate_and_verify_episode(
                 user_id=user_id,
                 remediation_feedback=feedback,
             )
-        except AIValidationError as exc:
-            err_msg = f"Attempt {attempt} produced invalid episode JSON schema: {exc}"
+        except (AIProviderError, AIValidationError) as exc:
+            check_name = "structured_output" if isinstance(exc, AIValidationError) else "provider_call"
+            err_msg = f"Attempt {attempt} failed during story generation: {exc}"
             _LOGGER.warning(err_msg)
             failed_result = StoryVerificationResult(
                 passed=False,
                 checks=[
                     StoryCheckReport(
-                        check_name="structured_output",
+                        check_name=check_name,
                         passed=False,
                         details=[err_msg],
                     )
@@ -240,15 +241,34 @@ def generate_and_verify_episode(
             feedback = [err_msg]
             continue
 
-        verification = verify_story_episode(
-            episode=episode,
-            verified_lessons=verified_lessons,
-            canon=canon,
-            dynamic_state=prior_state,
-            gateway=gateway,
-            book_id=book_id,
-            user_id=user_id,
-        )
+        try:
+            verification = verify_story_episode(
+                episode=episode,
+                verified_lessons=verified_lessons,
+                canon=canon,
+                dynamic_state=prior_state,
+                gateway=gateway,
+                book_id=book_id,
+                user_id=user_id,
+            )
+        except (AIProviderError, AIValidationError) as exc:
+            err_msg = f"Attempt {attempt} failed during story verification: {exc}"
+            _LOGGER.warning(err_msg)
+            verification = StoryVerificationResult(
+                passed=False,
+                checks=[
+                    StoryCheckReport(
+                        check_name="verification_execution",
+                        passed=False,
+                        details=[err_msg],
+                    )
+                ],
+                failure_reasons=[err_msg],
+            )
+            verification_history.append(verification)
+            feedback = [err_msg]
+            continue
+
         verification_history.append(verification)
 
         if verification.passed:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -59,6 +60,7 @@ def test_sarvam_provider_sends_auth_header_and_parses_usage() -> None:
     )
     assert captured_headers["api-subscription-key"] == "sk_live_super_secret"
     assert captured_body["response_format"] == {"type": "json_object"}
+    assert captured_body["reasoning_effort"] is None
     assert resp.prompt_tokens == 110
     assert resp.completion_tokens == 25
     assert resp.total_tokens == 135
@@ -88,6 +90,32 @@ def test_sarvam_provider_redacts_secret_in_errors_and_logs(caplog: pytest.LogCap
 def test_sarvam_provider_rejects_placeholder_key() -> None:
     with pytest.raises(ConfigurationError):
         SarvamProvider(api_key="your_sarvam_api_key_here")
+
+
+def test_sarvam_provider_raises_on_truncated_length_response() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "cmpl-trunc",
+                "model": "sarvam-105b",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": ""},
+                        "finish_reason": "length",
+                    }
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 4096, "total_tokens": 4146},
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = SarvamProvider(api_key="sk_live_test", http_client=client)
+    from app.ai.providers.base import ProviderRequest
+
+    with pytest.raises(AIProviderError, match="truncated"):
+        provider.complete(ProviderRequest(model="sarvam-105b", system_prompt="s", user_prompt="u"))
 
 
 def test_gateway_retries_invalid_json_and_records_telemetry(test_settings) -> None:
@@ -208,3 +236,83 @@ def test_prompt_security_wraps_untrusted_text() -> None:
     assert "<untrusted_book_text>" in prompt.user_prompt
     assert "</untrusted_book_text>" in prompt.user_prompt
     assert "SECURITY BOUNDARY" in prompt.system_prompt
+
+
+def test_sarvam_provider_sets_retryable_flag_by_http_status() -> None:
+    from app.ai.providers.base import ProviderRequest
+
+    def check_status(status_code: int) -> bool:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(status_code, text=f"HTTP {status_code}")
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        provider = SarvamProvider(api_key="sk_live_test", http_client=client)
+        with pytest.raises(AIProviderError) as exc_info:
+            provider.complete(ProviderRequest(model="sarvam-105b", system_prompt="s", user_prompt="u"))
+        return exc_info.value.retryable
+
+    assert check_status(400) is False
+    assert check_status(401) is False
+    assert check_status(404) is False
+    assert check_status(429) is True
+    assert check_status(500) is True
+    assert check_status(503) is True
+
+
+def test_gateway_retries_only_retryable_errors_with_exponential_backoff(test_settings) -> None:
+    retry_settings = type(test_settings)(
+        **{**test_settings.__dict__, "ai_max_provider_retries": 2}
+    )
+    valid_payload = {
+        "chapter_title": "Ch 1",
+        "lessons": [
+            {
+                "lesson_id": "ch01_l01",
+                "concept": "Compounding",
+                "explanation": "Small daily gains accumulate exponentially over time.",
+                "source_quote": "Tiny daily improvements appear invisible on any single Tuesday.",
+                "source_pages": [2],
+                "importance": "core",
+            }
+        ],
+    }
+    prompt = PromptBundle("lesson_extraction", "v1", "sys", "usr")
+
+    # Retryable errors trigger exponential backoff (1.0s, 2.0s) and succeed on 3rd attempt
+    provider_retryable = ScriptedMockProvider(
+        [
+            AIProviderError("Rate limited 429", retryable=True),
+            AIProviderError("Server error 503", retryable=True),
+            make_json_response(valid_payload),
+        ]
+    )
+    gateway_retryable = AIGateway(settings=retry_settings, provider=provider_retryable)
+
+    with patch("app.ai.gateway.time.sleep") as mock_sleep:
+        result = gateway_retryable.generate_structured(
+            prompt, LessonExtractionOutput, book_id="b1", user_id="u1"
+        )
+
+    assert result.telemetry.retry_count == 2
+    assert [call.args[0] for call in mock_sleep.call_args_list] == [1.0, 2.0]
+    assert len(provider_retryable.requests) == 3
+
+    # Non-retryable error (e.g. 400/401) fails immediately without sleeping or retrying
+    provider_non_retryable = ScriptedMockProvider(
+        [
+            AIProviderError("Bad request 400", retryable=False),
+            make_json_response(valid_payload),
+        ]
+    )
+    gateway_non_retryable = AIGateway(settings=retry_settings, provider=provider_non_retryable)
+
+    with patch("app.ai.gateway.time.sleep") as mock_sleep_no_retry:
+        with pytest.raises(AIProviderError, match="Bad request 400"):
+            gateway_non_retryable.generate_structured(
+                prompt, LessonExtractionOutput, book_id="b1", user_id="u1"
+            )
+
+    mock_sleep_no_retry.assert_not_called()
+    assert len(provider_non_retryable.requests) == 1
+    assert gateway_non_retryable.telemetry_records[-1].retry_count == 0
+    assert gateway_non_retryable.telemetry_records[-1].validation_result == "provider_error"

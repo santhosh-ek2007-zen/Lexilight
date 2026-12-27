@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import pytest
+
+from app.ai.providers.base import ProviderResponse
 from app.ai.schemas.lessons import (
     ProgrammaticVerificationDetail,
     SemanticVerificationItem,
     VerifiedLesson,
 )
+from app.core.exceptions import AIProviderError, SpendingLimitExceededError
 from app.pipelines.story_bible import StoryBibleManager, default_story_canon
 from app.pipelines.story_verification import generate_and_verify_episode
 from tests.conftest import ScriptedMockProvider, make_gateway, make_json_response
@@ -202,3 +206,76 @@ def test_story_exhausts_retries_flags_review_preserves_state_and_returns_fallbac
     assert outcome.fallback.preserved_state_version == 0
     assert outcome.fallback.verified_lessons[0]["lesson_id"] == "ch01_l01"
     assert outcome.fallback.verified_lessons[0]["source_pages"] == [2]
+
+
+def test_story_verifier_ai_errors_reach_fallback_and_spending_limit_propagates(
+    test_settings,
+) -> None:
+    lessons = _verified_lessons()
+    manager = StoryBibleManager(default_story_canon("Test Book"))
+    no_retry_settings = type(test_settings)(
+        **{
+            **test_settings.__dict__,
+            "ai_max_provider_retries": 0,
+            "ai_max_json_retries": 0,
+        }
+    )
+
+    provider = ScriptedMockProvider(
+        [
+            # Attempt 1: generation succeeds, verifier fails with AIProviderError
+            make_json_response(_episode_payload(passage_in_text=True)),
+            AIProviderError("Upstream 503 during verification"),
+            # Attempt 2: generation succeeds, verifier fails with invalid JSON -> AIValidationError
+            make_json_response(_episode_payload(passage_in_text=True)),
+            ProviderResponse(provider_name="mock_sarvam", model="sarvam-105b", content="not-json"),
+            # Attempt 3: generation fails with AIProviderError
+            AIProviderError("Upstream timeout during generation"),
+        ]
+    )
+    gateway = make_gateway(no_retry_settings, provider)
+
+    outcome = generate_and_verify_episode(
+        chapter_index=1,
+        chapter_title="Small Habits Compound",
+        verified_lessons=lessons,
+        bible_manager=manager,
+        gateway=gateway,
+        book_id="b1",
+        user_id="u1",
+    )
+
+    assert outcome.status == "needs_human_review"
+    assert outcome.human_review_required is True
+    assert outcome.attempts_used == 3
+    assert len(outcome.verification_history) == 3
+    assert outcome.updated_state.version == 0
+    assert outcome.fallback is not None
+    assert outcome.fallback.preserved_state_version == 0
+
+    # SpendingLimitExceededError must NOT be caught by generate_and_verify_episode
+    budget_settings = type(no_retry_settings)(
+        **{
+            **no_retry_settings.__dict__,
+            "book_spending_limit_usd": 0.0001,
+            "sarvam_input_cost_per_1m_usd": 100.0,
+            "sarvam_output_cost_per_1m_usd": 100.0,
+        }
+    )
+    provider_budget = ScriptedMockProvider(
+        [
+            make_json_response(_episode_payload(passage_in_text=True), prompt_tokens=10, completion_tokens=10),
+        ]
+    )
+    gateway_budget = make_gateway(budget_settings, provider_budget)
+
+    with pytest.raises(SpendingLimitExceededError):
+        generate_and_verify_episode(
+            chapter_index=1,
+            chapter_title="Small Habits Compound",
+            verified_lessons=lessons,
+            bible_manager=manager,
+            gateway=gateway_budget,
+            book_id="b_tight",
+            user_id="u1",
+        )

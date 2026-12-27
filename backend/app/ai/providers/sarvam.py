@@ -55,6 +55,7 @@ class SarvamProvider(AIProvider):
         }
         if request.expect_json:
             payload["response_format"] = {"type": "json_object"}
+            payload["reasoning_effort"] = None
 
         try:
             response = self._client.post(
@@ -73,8 +74,10 @@ class SarvamProvider(AIProvider):
 
         if response.status_code >= 400:
             body_preview = redact_secrets(response.text[:400], (self._api_key,))
+            is_retryable = response.status_code == 429 or response.status_code >= 500
             raise AIProviderError(
-                f"Sarvam AI returned HTTP {response.status_code}: {body_preview}"
+                f"Sarvam AI returned HTTP {response.status_code}: {body_preview}",
+                retryable=is_retryable,
             )
 
         try:
@@ -86,7 +89,14 @@ class SarvamProvider(AIProvider):
         if not isinstance(choices, list) or not choices:
             raise AIProviderError("Sarvam AI response missing 'choices' list.")
 
-        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        first_choice = choices[0] if isinstance(choices[0], dict) else {}
+        finish_reason = first_choice.get("finish_reason")
+        if finish_reason == "length":
+            raise AIProviderError(
+                "Sarvam AI response was truncated because it reached the token length limit."
+            )
+
+        message = first_choice.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str) or not content.strip():
             raise AIProviderError("Sarvam AI response missing text content in choices[0].message.")
@@ -101,7 +111,7 @@ class SarvamProvider(AIProvider):
             total_tokens=_safe_int(usage.get("total_tokens")),
             raw_metadata={
                 "response_id": data.get("id"),
-                "finish_reason": choices[0].get("finish_reason") if isinstance(choices[0], dict) else None,
+                "finish_reason": finish_reason,
             },
         )
 

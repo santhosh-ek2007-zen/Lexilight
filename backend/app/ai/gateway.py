@@ -241,16 +241,19 @@ class AIGateway:
                 )
                 raise
             except AIProviderError as exc:
-                if provider_retries_used < self._settings.ai_max_provider_retries:
+                if exc.retryable and provider_retries_used < self._settings.ai_max_provider_retries:
                     provider_retries_used += 1
                     retry_count += 1
+                    backoff_seconds = 1.0 * (2 ** (provider_retries_used - 1))
                     self._logger.warning(
-                        "Transient provider error on %s; retrying (%d/%d): %s",
+                        "Transient provider error on %s; retrying (%d/%d) after %.1fs: %s",
                         prompt.operation,
                         provider_retries_used,
                         self._settings.ai_max_provider_retries,
+                        backoff_seconds,
                         exc,
                     )
+                    time.sleep(backoff_seconds)
                     continue
                 self._record_telemetry(
                     call_id=call_id,

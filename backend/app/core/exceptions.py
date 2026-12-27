@@ -22,6 +22,10 @@ class ChapterDetectionError(LexiLightError):
 class AIProviderError(LexiLightError):
     """Raised when the upstream AI provider returns an HTTP, timeout, or transport error."""
 
+    def __init__(self, message: str, *, retryable: bool = True) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
 
 class AIValidationError(LexiLightError):
     """Raised when AI output fails JSON parsing or strict schema validation."""
