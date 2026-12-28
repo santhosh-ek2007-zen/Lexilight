@@ -3,6 +3,7 @@ import type {
   BookSummary,
   Chapter,
   ChapterBoundaryEdit,
+  ChapterOpenResponse,
   ChapterReaderPayload,
   ProcessingJob,
   ReadingProgress,
@@ -141,6 +142,34 @@ export const api = {
       {},
       token,
     );
+  },
+
+  openChapter(
+    token: string,
+    bookId: string,
+    chapterId: string,
+    options: {
+      auto_confirm_if_needed?: boolean;
+      force_regenerate?: boolean;
+      idempotency_key?: string;
+    } = {},
+  ): Promise<ChapterOpenResponse> {
+    return request<ChapterOpenResponse>(
+      `/books/${bookId}/chapters/${chapterId}/open`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          auto_confirm_if_needed: options.auto_confirm_if_needed ?? false,
+          force_regenerate: options.force_regenerate ?? false,
+          idempotency_key: options.idempotency_key ?? null,
+        }),
+      },
+      token,
+    );
+  },
+
+  listBookJobs(token: string, bookId: string): Promise<ProcessingJob[]> {
+    return request<ProcessingJob[]>(`/books/${bookId}/jobs`, {}, token);
   },
 
   getChapterReader(

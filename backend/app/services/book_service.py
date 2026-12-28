@@ -236,7 +236,7 @@ def delete_book(
         db.scalar(
             select(func.count(ProcessingJob.id)).where(
                 ProcessingJob.book_id == book.id,
-                ProcessingJob.status.in_(["queued", "running"]),
+                ProcessingJob.status.in_(["pending", "processing", "queued", "running"]),
             )
         )
         or 0

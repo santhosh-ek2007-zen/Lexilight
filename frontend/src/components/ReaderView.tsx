@@ -11,15 +11,23 @@ interface ReaderViewProps {
 }
 
 const STAGE_LABELS: Record<string, string> = {
+  pending: 'Queued in Celery worker…',
   queued: 'Queued for processing…',
+  waiting_for_previous_chapter: 'Waiting for preceding chapter to finish…',
   extracting_chapter: 'Extracting chapter text & page anchors…',
   extracting_lessons: 'Extracting key lessons with source quotes…',
   verifying_lessons: 'Verifying quotes & author meaning…',
   generating_story: 'Writing & validating story episode…',
   generating_learning_pack: 'Generating active recall & case study…',
   completed: 'Completed',
+  awaiting_review: 'Awaiting review — verified lessons ready',
   failed: 'Failed',
+  timeout: 'Timed out',
 };
+
+function isJobActive(status: string | undefined): boolean {
+  return status === 'pending' || status === 'processing' || status === 'queued' || status === 'running';
+}
 
 export function ReaderView({
   token,
@@ -30,6 +38,7 @@ export function ReaderView({
 }: ReaderViewProps) {
   const [reader, setReader] = useState<ChapterReaderPayload | null>(null);
   const [job, setJob] = useState<ProcessingJob | null>(null);
+  const [scheduledCount, setScheduledCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'story' | 'lessons' | 'practice'>('story');
@@ -61,25 +70,35 @@ export function ReaderView({
       setLoading(true);
       setError(null);
       try {
-        if (triggerGenerationOnMount) {
-          const startedJob = await api.generateEpisode(token, bookId, chapterId, false);
-          if (!cancelled) setJob(startedJob);
-        } else {
-          try {
-            const latestJob = await api.getChapterStatus(token, bookId, chapterId);
-            if (!cancelled) setJob(latestJob);
-            if (latestJob.status === 'queued' || latestJob.status === 'running') {
-              // Keep polling below
-            } else {
-              await loadReaderData();
-              if (!cancelled) setLoading(false);
-              return;
-            }
-          } catch {
-            await loadReaderData();
-            if (!cancelled) setLoading(false);
-            return;
-          }
+        const opened = await api.openChapter(token, bookId, chapterId, {
+          force_regenerate: triggerGenerationOnMount,
+        });
+        if (cancelled) return;
+
+        setReader(opened.reader);
+        setCompleted(opened.reader.reading_progress?.completed ?? false);
+        setScheduledCount(opened.scheduled_jobs.length);
+        const activeOrLessonJob = opened.active_job ?? opened.lesson_job;
+        setJob(activeOrLessonJob);
+
+        if (!opened.reader.episode && (opened.reader.fallback || opened.reader.verified_lessons.length > 0)) {
+          setActiveTab('lessons');
+        } else if (opened.reader.episode) {
+          setActiveTab('story');
+        }
+
+        const hasImmediateContent =
+          Boolean(opened.reader.episode) ||
+          Boolean(opened.reader.fallback) ||
+          opened.reader.verified_lessons.length > 0;
+
+        if (!isJobActive(activeOrLessonJob?.status)) {
+          setLoading(false);
+          return;
+        }
+
+        if (hasImmediateContent) {
+          setLoading(false);
         }
 
         const poll = async () => {
@@ -88,7 +107,17 @@ export function ReaderView({
             const current = await api.getChapterStatus(token, bookId, chapterId);
             if (cancelled) return;
             setJob(current);
-            if (current.status === 'queued' || current.status === 'running') {
+            if (isJobActive(current.status)) {
+              // Refresh reader periodically in case verified lessons arrive before story completes
+              try {
+                const latestReader = await api.getChapterReader(token, bookId, chapterId);
+                if (!cancelled && latestReader.verified_lessons.length > 0) {
+                  setReader(latestReader);
+                  setLoading(false);
+                }
+              } catch {
+                // Ignore transient reader fetch while still processing
+              }
               pollTimer = window.setTimeout(poll, 1500);
             } else if (current.status === 'failed') {
               setError(current.error_message || 'Chapter processing failed.');
@@ -159,7 +188,7 @@ export function ReaderView({
       const poll = async () => {
         const current = await api.getChapterStatus(token, bookId, chapterId);
         setJob(current);
-        if (current.status === 'queued' || current.status === 'running') {
+        if (isJobActive(current.status)) {
           window.setTimeout(poll, 1500);
         } else if (current.status === 'failed') {
           setError(current.error_message || 'Chapter processing failed.');
@@ -216,6 +245,8 @@ export function ReaderView({
           {job && (
             <p className="spend-line">
               Job status: <strong>{job.status}</strong>
+              {job.retry_count > 0 && ` · Retry ${job.retry_count}/${job.max_retries}`}
+              {scheduledCount > 1 && ` · ${scheduledCount} chapters scheduled in sequence`}
             </p>
           )}
         </div>
@@ -289,6 +320,15 @@ export function ReaderView({
       {error && (
         <div className="alert alert-error" role="alert">
           {error}
+        </div>
+      )}
+
+      {job && isJobActive(job.status) && (
+        <div className="alert alert-warning" role="status" aria-live="polite">
+          <strong>Background Story Pipeline ({job.status}):</strong>{' '}
+          {(job.current_stage && STAGE_LABELS[job.current_stage]) || 'Processing…'}
+          {job.retry_count > 0 && ` (Retry ${job.retry_count}/${job.max_retries})`}
+          {scheduledCount > 1 && ` · ${scheduledCount} chapters queued in order`}
         </div>
       )}
 

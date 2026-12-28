@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -54,7 +55,7 @@ class ReadingProgress(Base, TimestampMixin):
 
 
 class ProcessingJob(Base, TimestampMixin):
-    """Tracks asynchronous chapter pipeline jobs (BackgroundTasks now, Celery-ready later)."""
+    """Tracks asynchronous chapter and book pipeline jobs executed by Celery workers."""
 
     __tablename__ = "processing_jobs"
 
@@ -68,11 +69,17 @@ class ProcessingJob(Base, TimestampMixin):
     chapter_id: Mapped[uuid.UUID | None] = mapped_column(
         UUIDType, ForeignKey("chapters.id", ondelete="CASCADE"), index=True, nullable=True
     )
+    celery_task_id: Mapped[str | None] = mapped_column(String(255), index=True, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(255), unique=True, index=True, nullable=True
+    )
     job_type: Mapped[str] = mapped_column(
         String(50), default="chapter_episode_pipeline", nullable=False
     )
-    status: Mapped[str] = mapped_column(String(30), default="queued", nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)
     current_stage: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_retries: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_summary: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -7,6 +7,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings
 from app.core.exceptions import ConflictError, OwnershipError, ResourceNotFoundError
 from app.models.book import Book, Chapter, Lesson
 from app.models.learning import (
@@ -18,6 +19,7 @@ from app.models.learning import (
 from app.models.progress import ProcessingJob, ReadingProgress
 from app.models.story import StoryEpisode, StoryLessonLink, StoryState
 from app.schemas.episode import (
+    ChapterOpenResponse,
     ChapterReaderResponse,
     LessonResponse,
     StoryEpisodeResponse,
@@ -34,6 +36,11 @@ from app.schemas.learning import (
 )
 from app.schemas.progress import ReadingProgressResponse
 from app.services.chapter_service import get_owned_chapter
+from app.services.sequencing_service import (
+    ACTIVE_JOB_STATUSES,
+    JOB_STATUS_PENDING,
+    plan_chapter_sequence,
+)
 
 
 def _lesson_to_response(lesson: Lesson) -> LessonResponse:
@@ -49,6 +56,28 @@ def _lesson_to_response(lesson: Lesson) -> LessonResponse:
     )
 
 
+def _job_to_response(job: ProcessingJob) -> ProcessingJobResponse:
+    return ProcessingJobResponse(
+        id=job.id,
+        user_id=job.user_id,
+        book_id=job.book_id,
+        chapter_id=job.chapter_id,
+        celery_task_id=job.celery_task_id,
+        idempotency_key=job.idempotency_key,
+        job_type=job.job_type,
+        status=job.status,
+        current_stage=job.current_stage,
+        retry_count=job.retry_count,
+        max_retries=job.max_retries,
+        error_message=job.error_message,
+        result_summary=job.result_summary,
+        started_at=job.started_at,
+        completed_at=job.completed_at,
+        created_at=job.created_at,
+        updated_at=job.updated_at,
+    )
+
+
 def create_episode_job(
     db: Session,
     *,
@@ -56,8 +85,10 @@ def create_episode_job(
     chapter: Chapter,
     user_id: uuid.UUID,
     auto_confirm_if_needed: bool = False,
+    idempotency_key: str | None = None,
+    max_retries: int = 3,
 ) -> ProcessingJob:
-    """Create a queued ProcessingJob after validating confirmation and active job state."""
+    """Create a pending ProcessingJob after validating confirmation and active job state."""
     if not chapter.confirmed:
         if auto_confirm_if_needed:
             chapter.confirmed = True
@@ -66,10 +97,18 @@ def create_episode_job(
                 "Chapter boundaries must be confirmed before generating an episode."
             )
 
+    if idempotency_key:
+        existing_by_key = db.scalar(
+            select(ProcessingJob).where(ProcessingJob.idempotency_key == idempotency_key)
+        )
+        if existing_by_key is not None and existing_by_key.status != "failed":
+            return existing_by_key
+
     existing_active = db.scalar(
         select(ProcessingJob).where(
             ProcessingJob.chapter_id == chapter.id,
-            ProcessingJob.status.in_(["queued", "running"]),
+            ProcessingJob.job_type == "chapter_episode_pipeline",
+            ProcessingJob.status.in_(ACTIVE_JOB_STATUSES),
         )
     )
     if existing_active is not None:
@@ -79,9 +118,12 @@ def create_episode_job(
         user_id=user_id,
         book_id=book.id,
         chapter_id=chapter.id,
+        idempotency_key=idempotency_key,
         job_type="chapter_episode_pipeline",
-        status="queued",
-        current_stage="queued",
+        status=JOB_STATUS_PENDING,
+        current_stage="pending",
+        retry_count=0,
+        max_retries=max_retries,
     )
     db.add(job)
     chapter.status = "processing"
@@ -96,20 +138,21 @@ def get_job_owned(db: Session, *, job_id: uuid.UUID, user_id: uuid.UUID) -> Proc
         raise ResourceNotFoundError(f"Processing job {job_id} not found.")
     if job.user_id != user_id:
         raise OwnershipError("You do not have permission to view this processing job.")
-    return ProcessingJobResponse(
-        id=job.id,
-        book_id=job.book_id,
-        chapter_id=job.chapter_id,
-        job_type=job.job_type,
-        status=job.status,
-        current_stage=job.current_stage,
-        error_message=job.error_message,
-        result_summary=job.result_summary,
-        started_at=job.started_at,
-        completed_at=job.completed_at,
-        created_at=job.created_at,
-        updated_at=job.updated_at,
-    )
+    return _job_to_response(job)
+
+
+def list_book_jobs(
+    db: Session, *, book_id: uuid.UUID, user_id: uuid.UUID
+) -> list[ProcessingJobResponse]:
+    from app.services.book_service import get_owned_book
+
+    book = get_owned_book(db, book_id=book_id, user_id=user_id)
+    jobs = db.scalars(
+        select(ProcessingJob)
+        .where(ProcessingJob.book_id == book.id)
+        .order_by(ProcessingJob.created_at.desc())
+    ).all()
+    return [_job_to_response(j) for j in jobs]
 
 
 def get_latest_chapter_job(
@@ -447,4 +490,46 @@ def get_chapter_reader_payload(
         verified_lessons=[_lesson_to_response(l) for l in verified_lessons],
         learning_pack=learning_resp,
         reading_progress=progress_resp,
+    )
+
+
+def open_chapter_and_schedule(
+    db: Session,
+    *,
+    book: Book,
+    chapter: Chapter,
+    user_id: uuid.UUID,
+    settings: Settings,
+    auto_confirm_if_needed: bool = False,
+    force_regenerate: bool = False,
+    idempotency_key: str | None = None,
+) -> tuple[ChapterOpenResponse, uuid.UUID | None, uuid.UUID | None]:
+    """Open chapter N: return available verified lessons/reader immediately and plan 1..N."""
+    scheduled_jobs, dispatch_job, lesson_job = plan_chapter_sequence(
+        db,
+        book=book,
+        target_chapter=chapter,
+        user_id=user_id,
+        settings=settings,
+        auto_confirm_if_needed=auto_confirm_if_needed,
+        force_regenerate=force_regenerate,
+        idempotency_key=idempotency_key,
+    )
+    reader_payload = get_chapter_reader_payload(
+        db, book_id=book.id, chapter_id=chapter.id, user_id=user_id
+    )
+    active_for_target = next(
+        (j for j in scheduled_jobs if j.chapter_id == chapter.id),
+        None,
+    )
+    response = ChapterOpenResponse(
+        reader=reader_payload,
+        scheduled_jobs=[_job_to_response(j) for j in scheduled_jobs],
+        active_job=_job_to_response(active_for_target) if active_for_target else None,
+        lesson_job=_job_to_response(lesson_job) if lesson_job else None,
+    )
+    return (
+        response,
+        dispatch_job.id if dispatch_job else None,
+        lesson_job.id if lesson_job else None,
     )

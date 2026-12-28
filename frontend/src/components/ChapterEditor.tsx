@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api/client';
-import type { BookDetail, Chapter, ChapterBoundaryEdit } from '../types/api';
+import type { BookDetail, Chapter, ChapterBoundaryEdit, ProcessingJob } from '../types/api';
 
 interface ChapterEditorProps {
   token: string;
@@ -50,6 +50,40 @@ export function ChapterEditor({
   const [newTitle, setNewTitle] = useState('');
   const [newStart, setNewStart] = useState('1');
   const [newEnd, setNewEnd] = useState(String(book.total_pages));
+  const [jobsByChapter, setJobsByChapter] = useState<Record<string, ProcessingJob>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+
+    async function fetchJobs() {
+      try {
+        const jobs = await api.listBookJobs(token, book.id);
+        if (cancelled) return;
+        const map: Record<string, ProcessingJob> = {};
+        for (const j of jobs) {
+          if (j.chapter_id && !map[j.chapter_id]) {
+            map[j.chapter_id] = j;
+          }
+        }
+        setJobsByChapter(map);
+        const anyActive = jobs.some(
+          (j) => j.status === 'pending' || j.status === 'processing',
+        );
+        if (anyActive) {
+          timer = window.setTimeout(fetchJobs, 2500);
+        }
+      } catch {
+        // Non-blocking status poll
+      }
+    }
+
+    fetchJobs();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [token, book.id]);
 
   function updateRow(idx: number, patch: Partial<EditableRow>) {
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
@@ -274,6 +308,14 @@ export function ChapterEditor({
                     <p className="muted">
                       Pages {row.start_page}–{row.end_page} ·{' '}
                       {row.confirmed ? 'Confirmed' : `Unconfirmed (${row.confidence})`}
+                      {row.id && jobsByChapter[row.id] && (
+                        <>
+                          {' '}· Job: <strong>{jobsByChapter[row.id].status}</strong>
+                          {jobsByChapter[row.id].current_stage
+                            ? ` (${jobsByChapter[row.id].current_stage})`
+                            : ''}
+                        </>
+                      )}
                     </p>
                   </div>
                   <div className="chapter-actions">

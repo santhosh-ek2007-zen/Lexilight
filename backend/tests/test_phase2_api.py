@@ -32,6 +32,8 @@ def _make_phase2_app(tmp_path: Path, provider_factory=None, **setting_overrides)
         private_storage_dir=tmp_path / "private_storage",
         max_upload_size_mb=setting_overrides.pop("max_upload_size_mb", 5),
         output_dir=tmp_path / "outputs",
+        celery_task_always_eager=setting_overrides.pop("celery_task_always_eager", True),
+        auto_prepare_next_chapter=setting_overrides.pop("auto_prepare_next_chapter", False),
         **setting_overrides,
     )
     app = create_app(settings=settings, provider_factory=provider_factory)
@@ -378,7 +380,7 @@ def test_verified_lesson_fallback_when_story_validation_fails(
         job_id = gen.json()["id"]
         job_status = client.get(f"/api/jobs/{job_id}", headers=headers)
         assert job_status.status_code == 200
-        assert job_status.json()["status"] == "needs_human_review"
+        assert job_status.json()["status"] == "awaiting_review"
 
         # Validated episode endpoint returns 404
         assert (

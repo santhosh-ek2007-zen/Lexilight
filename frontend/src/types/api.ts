@@ -70,11 +70,16 @@ export interface ChapterBoundaryEdit {
 
 export interface ProcessingJob {
   id: string;
+  user_id: string;
   book_id: string;
   chapter_id: string | null;
+  celery_task_id: string | null;
+  idempotency_key: string | null;
   job_type: string;
-  status: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed' | 'awaiting_review' | string;
   current_stage: string | null;
+  retry_count: number;
+  max_retries: number;
   error_message: string | null;
   result_summary: Record<string, unknown> | null;
   started_at: string | null;
@@ -186,4 +191,11 @@ export interface ChapterReaderPayload {
   verified_lessons: Lesson[];
   learning_pack: LearningPack | null;
   reading_progress: ReadingProgress | null;
+}
+
+export interface ChapterOpenResponse {
+  reader: ChapterReaderPayload;
+  scheduled_jobs: ProcessingJob[];
+  active_job: ProcessingJob | null;
+  lesson_job: ProcessingJob | null;
 }

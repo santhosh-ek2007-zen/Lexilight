@@ -26,6 +26,7 @@ from app.core.exceptions import (
 from app.core.logging import configure_logging
 from app.db.session import create_db_engine, create_session_factory
 from app.storage.local import PrivateLocalStorage
+from app.worker.celery_app import apply_celery_settings, celery_app, configure_worker_runtime
 
 
 def create_app(
@@ -45,6 +46,14 @@ def create_app(
     storage = PrivateLocalStorage(
         base_dir=resolved_settings.private_storage_dir,
         max_upload_bytes=resolved_settings.max_upload_bytes,
+    )
+
+    apply_celery_settings(celery_app, resolved_settings)
+    configure_worker_runtime(
+        settings=resolved_settings,
+        session_factory=session_factory,
+        storage=storage,
+        provider_factory=provider_factory,
     )
 
     @asynccontextmanager

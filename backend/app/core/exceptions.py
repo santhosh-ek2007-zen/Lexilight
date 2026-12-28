@@ -55,5 +55,9 @@ class ConflictError(LexiLightError):
     """Raised on duplicate registration or invalid concurrent state transitions."""
 
 
+class OptimisticLockError(ConflictError):
+    """Raised when an optimistic concurrency check fails during story state update."""
+
+
 class StorageValidationError(LexiLightError):
     """Raised when an uploaded file fails type, size, or content validation."""

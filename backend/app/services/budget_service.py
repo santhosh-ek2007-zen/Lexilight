@@ -392,34 +392,34 @@ class PersistentAIGateway(AIGateway):
                         if json_retries_used < self._settings.ai_max_json_retries:
                             json_retries_used += 1
                             retry_count += 1
-                        current_user_prompt = (
-                            f"{prompt.user_prompt}\n\n"
-                            "PREVIOUS OUTPUT FAILED VALIDATION. FIX THIS ERROR AND RETURN VALID JSON ONLY:\n"
-                            f"{exc}"
-                        )
-                        continue
+                            current_user_prompt = (
+                                f"{prompt.user_prompt}\n\n"
+                                "PREVIOUS OUTPUT FAILED VALIDATION. FIX THIS ERROR AND RETURN VALID JSON ONLY:\n"
+                                f"{exc}"
+                            )
+                            continue
 
-                    latency_ms = (time.perf_counter() - start_time) * 1000.0
-                    p_final = total_prompt_tokens if saw_token_counts else None
-                    c_final = total_completion_tokens if saw_token_counts else None
-                    final_cost = self.estimate_cost_usd(p_final, c_final)
-                    self._persist_log(
-                        db,
-                        call_id=call_id,
-                        user_id=user_uuid,
-                        book_id=book_uuid,
-                        prompt=prompt,
-                        model=last_model,
-                        prompt_tokens=p_final,
-                        completion_tokens=c_final,
-                        estimated_cost=final_cost,
-                        latency_ms=latency_ms,
-                        retry_count=retry_count,
-                        validation_result="invalid",
-                        error_message=str(exc),
-                    )
-                    db.commit()
-                    raise
+                        latency_ms = (time.perf_counter() - start_time) * 1000.0
+                        p_final = total_prompt_tokens if saw_token_counts else None
+                        c_final = total_completion_tokens if saw_token_counts else None
+                        final_cost = self.estimate_cost_usd(p_final, c_final)
+                        self._persist_log(
+                            db,
+                            call_id=call_id,
+                            user_id=user_uuid,
+                            book_id=book_uuid,
+                            prompt=prompt,
+                            model=last_model,
+                            prompt_tokens=p_final,
+                            completion_tokens=c_final,
+                            estimated_cost=final_cost,
+                            latency_ms=latency_ms,
+                            retry_count=retry_count,
+                            validation_result="invalid",
+                            error_message=str(exc),
+                        )
+                        db.commit()
+                        raise
             except Exception:
                 if db.in_transaction():
                     db.rollback()

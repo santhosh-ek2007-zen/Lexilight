@@ -27,6 +27,7 @@ class StoryBible(Base, TimestampMixin):
     canon_id: Mapped[str] = mapped_column(String(100), nullable=False)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     canon_data: Mapped[dict] = mapped_column(JSONType, nullable=False)
+    state_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     book: Mapped[Book] = relationship(back_populates="story_bible")
     states: Mapped[list[StoryState]] = relationship(

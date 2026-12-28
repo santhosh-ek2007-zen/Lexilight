@@ -12,7 +12,8 @@ from app.core.config import Settings
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.book import BookDetailResponse, BookListResponse
-from app.services import book_service
+from app.schemas.job import ProcessingJobResponse
+from app.services import book_service, episode_service
 from app.storage.local import PrivateLocalStorage
 
 router = APIRouter(prefix="/books", tags=["books"])
@@ -72,3 +73,12 @@ def delete_book(
     book_service.delete_book(
         db, book_id=book_id, user_id=current_user.id, storage=storage
     )
+
+
+@router.get("/{book_id}/jobs", response_model=list[ProcessingJobResponse])
+def list_book_jobs(
+    book_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ProcessingJobResponse]:
+    return episode_service.list_book_jobs(db, book_id=book_id, user_id=current_user.id)

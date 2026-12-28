@@ -7,6 +7,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from app.schemas.job import ProcessingJobResponse
 from app.schemas.learning import LearningPackResponse
 from app.schemas.progress import ReadingProgressResponse
 
@@ -75,3 +76,10 @@ class ChapterReaderResponse(BaseModel):
     verified_lessons: list[LessonResponse]
     learning_pack: LearningPackResponse | None = None
     reading_progress: ReadingProgressResponse | None = None
+
+
+class ChapterOpenResponse(BaseModel):
+    reader: ChapterReaderResponse
+    scheduled_jobs: list[ProcessingJobResponse]
+    active_job: ProcessingJobResponse | None = None
+    lesson_job: ProcessingJobResponse | None = None

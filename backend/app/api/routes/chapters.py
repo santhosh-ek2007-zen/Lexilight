@@ -3,28 +3,25 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from fastapi import APIRouter, Depends, Header, status
+from sqlalchemy.orm import Session
 
-from fastapi import APIRouter, BackgroundTasks, Depends, status
-from sqlalchemy.orm import Session, sessionmaker
-
-from app.ai.providers.base import AIProvider
 from app.api.deps import (
     get_current_user,
-    get_provider_factory,
-    get_session_factory,
     get_settings,
-    get_storage,
 )
 from app.core.config import Settings
+from app.core.exceptions import ConflictError
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.chapter import (
     ChapterResponse,
     ConfirmChaptersRequest,
     GenerateEpisodeRequest,
+    OpenChapterRequest,
 )
 from app.schemas.episode import (
+    ChapterOpenResponse,
     ChapterReaderResponse,
     StoryEpisodeResponse,
     VerifiedLessonFallbackResponse,
@@ -41,10 +38,13 @@ from app.schemas.progress import ReadingProgressRequest, ReadingProgressResponse
 from app.services import (
     chapter_service,
     episode_service,
-    pipeline_service,
     progress_service,
 )
-from app.storage.local import PrivateLocalStorage
+from app.services.sequencing_service import (
+    ACTIVE_JOB_STATUSES,
+    plan_chapter_sequence,
+)
+from app.worker.tasks import process_chapter_task, verify_lessons_task
 
 router = APIRouter(prefix="/books/{book_id}/chapters", tags=["chapters"])
 
@@ -82,39 +82,91 @@ def confirm_or_edit_chapters(
 def request_episode_generation(
     book_id: uuid.UUID,
     chapter_id: uuid.UUID,
-    background_tasks: BackgroundTasks,
     payload: GenerateEpisodeRequest | None = None,
+    idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    session_factory: sessionmaker[Session] = Depends(get_session_factory),
     settings: Settings = Depends(get_settings),
-    storage: PrivateLocalStorage = Depends(get_storage),
-    provider_factory: Callable[[], AIProvider] | None = Depends(get_provider_factory),
 ) -> ProcessingJobResponse:
-    """Queue chapter episode generation via FastAPI BackgroundTasks.
-
-    Note: FastAPI BackgroundTasks runs in-process and is NOT durable across server restarts.
-    """
+    """Queue chapter episode generation (and any missing preceding chapters) via Celery."""
     book, chapter = chapter_service.get_owned_chapter(
         db, book_id=book_id, chapter_id=chapter_id, user_id=current_user.id
     )
-    job = episode_service.create_episode_job(
+    resolved_key = (
+        payload.idempotency_key if payload and payload.idempotency_key else idempotency_key_header
+    )
+    if resolved_key is None and chapter.status == "processing":
+        from sqlalchemy import select
+        from app.models.progress import ProcessingJob
+
+        existing = db.scalar(
+            select(ProcessingJob).where(
+                ProcessingJob.chapter_id == chapter.id,
+                ProcessingJob.job_type == "chapter_episode_pipeline",
+                ProcessingJob.status.in_(ACTIVE_JOB_STATUSES),
+            )
+        )
+        if existing is not None:
+            raise ConflictError("An episode generation job is already running for this chapter.")
+
+    scheduled_jobs, dispatch_job, lesson_job = plan_chapter_sequence(
+        db,
+        book=book,
+        target_chapter=chapter,
+        user_id=current_user.id,
+        settings=settings,
+        auto_confirm_if_needed=bool(payload and payload.auto_confirm_if_needed),
+        force_regenerate=True,
+        idempotency_key=resolved_key,
+    )
+    if lesson_job is not None:
+        verify_lessons_task.delay(str(lesson_job.id), str(chapter.id))
+    if dispatch_job is not None:
+        process_chapter_task.delay(str(dispatch_job.id))
+
+    target_job = next(
+        (j for j in scheduled_jobs if j.chapter_id == chapter.id),
+        dispatch_job,
+    )
+    if target_job is None:
+        return episode_service.get_latest_chapter_job(
+            db, book_id=book_id, chapter_id=chapter_id, user_id=current_user.id
+        )
+    return episode_service.get_job_owned(db, job_id=target_job.id, user_id=current_user.id)
+
+
+@router.post("/{chapter_id}/open", response_model=ChapterOpenResponse)
+def open_chapter(
+    book_id: uuid.UUID,
+    chapter_id: uuid.UUID,
+    payload: OpenChapterRequest | None = None,
+    idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ChapterOpenResponse:
+    """Open chapter N: return verified lessons immediately and schedule missing 1..N in order."""
+    book, chapter = chapter_service.get_owned_chapter(
+        db, book_id=book_id, chapter_id=chapter_id, user_id=current_user.id
+    )
+    resolved_key = (
+        payload.idempotency_key if payload and payload.idempotency_key else idempotency_key_header
+    )
+    response, dispatch_job_id, lesson_job_id = episode_service.open_chapter_and_schedule(
         db,
         book=book,
         chapter=chapter,
         user_id=current_user.id,
-        auto_confirm_if_needed=bool(payload and payload.auto_confirm_if_needed),
-    )
-
-    background_tasks.add_task(
-        pipeline_service.execute_chapter_pipeline_job,
-        job_id=job.id,
-        session_factory=session_factory,
         settings=settings,
-        storage=storage,
-        provider_factory=provider_factory,
+        auto_confirm_if_needed=bool(payload and payload.auto_confirm_if_needed),
+        force_regenerate=bool(payload and payload.force_regenerate),
+        idempotency_key=resolved_key,
     )
-    return episode_service.get_job_owned(db, job_id=job.id, user_id=current_user.id)
+    if lesson_job_id is not None:
+        verify_lessons_task.delay(str(lesson_job_id), str(chapter.id))
+    if dispatch_job_id is not None:
+        process_chapter_task.delay(str(dispatch_job_id))
+    return response
 
 
 @router.get("/{chapter_id}/status", response_model=ProcessingJobResponse)

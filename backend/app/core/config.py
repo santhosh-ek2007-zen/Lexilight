@@ -36,6 +36,18 @@ def _parse_int(env: Mapping[str, str], key: str, default: int) -> int:
         raise ConfigurationError(f"Invalid integer value for {key}: {raw!r}") from exc
 
 
+def _parse_bool(env: Mapping[str, str], key: str, default: bool) -> bool:
+    raw = env.get(key)
+    if raw is None or raw.strip() == "":
+        return default
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    raise ConfigurationError(f"Invalid boolean value for {key}: {raw!r}")
+
+
 def _parse_csv(env: Mapping[str, str], key: str, default: tuple[str, ...]) -> tuple[str, ...]:
     raw = env.get(key)
     if raw is None or raw.strip() == "":
@@ -78,6 +90,20 @@ class Settings:
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     )
+
+    # Phase 3 Celery & Redis Settings
+    redis_url: str = field(default="redis://localhost:6379/0", repr=False)
+    celery_broker_url: str = field(default="redis://localhost:6379/0", repr=False)
+    celery_result_backend: str = field(default="redis://localhost:6379/1", repr=False)
+    celery_task_always_eager: bool = False
+    celery_task_time_limit: int = 600
+    celery_task_soft_time_limit: int = 540
+    celery_max_retries: int = 3
+    celery_retry_backoff: bool = True
+    celery_retry_backoff_max: int = 300
+    celery_worker_concurrency: int = 2
+    celery_job_stale_timeout_seconds: int = 900
+    auto_prepare_next_chapter: bool = True
 
     @property
     def max_upload_bytes(self) -> int:
@@ -140,4 +166,23 @@ class Settings:
                 "CORS_ORIGINS",
                 ("http://localhost:5173", "http://127.0.0.1:5173"),
             ),
+            redis_url=env.get("REDIS_URL", "redis://localhost:6379/0").strip(),
+            celery_broker_url=env.get(
+                "CELERY_BROKER_URL",
+                env.get("REDIS_URL", "redis://localhost:6379/0"),
+            ).strip(),
+            celery_result_backend=env.get(
+                "CELERY_RESULT_BACKEND", "redis://localhost:6379/1"
+            ).strip(),
+            celery_task_always_eager=_parse_bool(env, "CELERY_TASK_ALWAYS_EAGER", False),
+            celery_task_time_limit=_parse_int(env, "CELERY_TASK_TIME_LIMIT", 600),
+            celery_task_soft_time_limit=_parse_int(env, "CELERY_TASK_SOFT_TIME_LIMIT", 540),
+            celery_max_retries=_parse_int(env, "CELERY_MAX_RETRIES", 3),
+            celery_retry_backoff=_parse_bool(env, "CELERY_RETRY_BACKOFF", True),
+            celery_retry_backoff_max=_parse_int(env, "CELERY_RETRY_BACKOFF_MAX", 300),
+            celery_worker_concurrency=_parse_int(env, "CELERY_WORKER_CONCURRENCY", 2),
+            celery_job_stale_timeout_seconds=_parse_int(
+                env, "CELERY_JOB_STALE_TIMEOUT_SECONDS", 900
+            ),
+            auto_prepare_next_chapter=_parse_bool(env, "AUTO_PREPARE_NEXT_CHAPTER", True),
         )

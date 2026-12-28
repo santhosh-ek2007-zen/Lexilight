@@ -40,3 +40,10 @@ class ConfirmChaptersRequest(BaseModel):
 
 class GenerateEpisodeRequest(BaseModel):
     auto_confirm_if_needed: bool = False
+    idempotency_key: str | None = None
+
+
+class OpenChapterRequest(BaseModel):
+    auto_confirm_if_needed: bool = False
+    force_regenerate: bool = False
+    idempotency_key: str | None = None
