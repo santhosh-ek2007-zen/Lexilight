@@ -29,33 +29,51 @@ docker compose up --build
 - Backend API & Swagger docs: `http://localhost:8000/docs`
 - Health check: `http://localhost:8000/health`
 
-## Local Development Setup (Without Docker)
+## Local Development Setup (Without Docker — Windows PowerShell)
 
-Prerequisites: Python 3.12+, Node.js 20+, PostgreSQL, and Redis running locally.
+Prerequisites:
+- Python 3.12+
+- Node.js 20+
+- PostgreSQL running locally (with a database named `lexilight`)
+- Redis running locally (on `localhost:6379`)
 
-### 1. Backend & Celery Worker
+### 1. Prepare Database & Environment
+
+Ensure PostgreSQL and Redis are started, and create the `lexilight` database if it does not exist:
+
+```powershell
+# Example using psql (adjust user/password if needed)
+psql -U postgres -c "CREATE DATABASE lexilight;"
+```
+
+Copy `backend/.env.example` to `backend/.env` (skip if `backend/.env` already exists) and set:
+- `SARVAM_API_KEY`
+- `JWT_SECRET_KEY`
+- `DATABASE_URL` (e.g. `postgresql+psycopg://postgres:postgres@localhost:5432/lexilight`)
+- `REDIS_URL` (e.g. `redis://localhost:6379/0`)
+
+### 2. Backend API (Terminal 1)
 
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
-# Edit .env: set SARVAM_API_KEY, DATABASE_URL, REDIS_URL, and JWT_SECRET_KEY
 
 .\.venv\Scripts\alembic.exe upgrade head
 .\.venv\Scripts\uvicorn.exe app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-In a second terminal, start the Celery worker:
+### 3. Celery Worker (Terminal 2)
 
 ```powershell
 cd backend
 .\.venv\Scripts\celery.exe -A app.worker.celery_app:celery_app worker --loglevel=info --pool=solo
 ```
 
-> Note: `--pool=solo` is recommended on Windows for Celery.
+> Note: `--pool=solo` is required/recommended on Windows for Celery.
 
-### 2. Frontend (React + Vite)
+### 4. Frontend (Terminal 3)
 
 ```powershell
 cd frontend
@@ -63,7 +81,11 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` (Vite proxies `/api` and `/health` to `http://127.0.0.1:8000`).
+Open `http://localhost:5173` in your browser (Vite proxies `/api` and `/health` to `http://127.0.0.1:8000`).
+
+- Frontend: `http://localhost:5173`
+- Backend API & Swagger docs: `http://127.0.0.1:8000/docs`
+- Health check: `http://127.0.0.1:8000/health`
 
 ## Phase 1 CLI Runner
 
