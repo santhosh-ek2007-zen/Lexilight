@@ -1,46 +1,61 @@
 # LexiLight
 
-**LexiLight** transforms self-help books into engaging, interconnected story episodes while preserving the original author's lessons and reinforcing retention through active recall questions and practical case studies.
+**LexiLight** transforms self-help and non-fiction books into interconnected story episodes while preserving the author's verified lessons, explaining unfamiliar vocabulary in context, and reinforcing retention through active recall, practical case studies, and spaced repetition.
 
-## Current Status: Phase 2 — Backend & Minimal Reader
+## Implemented Phases
 
-Phase 2 integrates the proven Phase 1 AI pipeline into a full-stack web application:
+- **Phase 1 — Core AI Pipeline & Verification:** PDF extraction (`pdfplumber`/`pypdf`), chapter detection & boundary editing, lesson extraction with source quotes & page anchors, programmatic + semantic lesson verification, Story Bible canon & versioned dynamic state, 6-check story verification with non-blocking verified-lesson fallback, and budget-guarded `AIGateway`.
+- **Phase 2 — FastAPI Backend & React Reader:** JWT authentication, user ownership enforcement, 17-table PostgreSQL schema with Alembic migrations, private PDF storage, transactional per-user/per-book spend limits (`PersistentAIGateway`), and a React + Vite reader UI.
+- **Phase 3 — Durable Workers & Sequential Execution:** Redis + Celery background workers (`process_chapter_task`, `verify_lessons_task`, `recover_stale_jobs_task`), `ProcessingJob` tracking with idempotency keys and retries, optimistic concurrency control on `StoryBible.state_version`, strict `1..N` chapter ordering, immediate verified-lesson availability on chapter open, and optional `AUTO_PREPARE_NEXT_CHAPTER` pre-warming.
+- **Phase 4 — Learning Engine:**
+  - **Contextual Vocabulary:** Word selection captures word, full paragraph, and word position, requests contextual meaning from Sarvam, and caches in Redis by `(normalized_word, paragraph, word_position, model_version, prompt_version)`.
+  - **Active Recall:** 3 questions per chapter (`conceptual`, `application`, `reflection`) evaluated against verified lessons with strengths and missing-points feedback.
+  - **Case Studies:** Practical situations per chapter with rich explanatory feedback (`principles_applied`, `missed_principles`, `score`).
+  - **Spaced Repetition:** Day 1 → Day 3 → Day 7 → adaptive review scheduling with persisted `ReviewHistory`; each review generates a brand-new practical situation testing the same underlying lesson without repeating the original case study.
+  - **Progress Dashboard:** Tracks `chapters_read`, `lessons_studied`, `questions_answered`, `case_studies_completed`, `reviews_due`, and `reviews_completed`, explicitly distinguishing **reading completion** from **demonstrated understanding**.
 
-- **FastAPI Backend & Auth** ([backend/app/main.py](backend/app/main.py), [auth.py](backend/app/api/routes/auth.py)): JWT authentication (`/api/auth/register`, `/api/auth/login`, `/api/auth/me`) and strict user ownership enforcement on all books, chapters, jobs, episodes, and progress endpoints.
-- **PostgreSQL, SQLAlchemy & Alembic** ([models/](backend/app/models/), [alembic/](backend/alembic/)): 17 relational tables including `users`, `books`, `chapters`, `lessons`, `story_bibles`, `story_states`, `story_episodes`, `story_lesson_links`, `recall_questions`, `recall_attempts`, `case_studies`, `case_responses`, `review_schedules`, `review_history`, `reading_progress`, `processing_jobs`, and `ai_usage_logs`.
-- **Persistent AI Usage & Concurrency-Safe Budgets** ([budget_service.py](backend/app/services/budget_service.py)): `PersistentAIGateway` persists every AI call to `ai_usage_logs` and enforces per-user and per-book USD spending limits inside database transactions.
-- **Private PDF Storage** ([local.py](backend/app/storage/local.py)): Validates `.pdf` extension, MIME type, file size, `%PDF-` signature, and readable PDF content, with cleanup on failure or deletion.
-- **Framework-Agnostic Background Pipeline** ([pipeline_service.py](backend/app/services/pipeline_service.py)): Executes the Phase 1 pipeline via FastAPI `BackgroundTasks` without importing FastAPI (ready for Celery in a future phase; note that `BackgroundTasks` is not durable across server restarts).
-- **React + Vite Reader** ([frontend/](frontend/)): Login/register, book library, PDF upload, chapter boundary confirmation & editing, story episode reader with woven lesson links, verified lesson fallback, active recall & case study practice, and reading progress tracking.
+## Quickstart (Docker Compose — Recommended)
 
-## Quickstart (Phase 2 Web App)
+Docker Compose runs PostgreSQL 16, Redis 7, FastAPI backend (with automatic `alembic upgrade head`), Celery worker, and the React + Vite frontend:
 
-### 1. Backend & Database Setup
+```powershell
+Copy-Item backend\.env.example backend\.env
+# Edit backend\.env and set SARVAM_API_KEY and JWT_SECRET_KEY
 
-Create a PostgreSQL database named `lexilight`, then configure `backend/.env`:
+docker compose up --build
+```
+
+- Frontend: `http://localhost:5173`
+- Backend API & Swagger docs: `http://localhost:8000/docs`
+- Health check: `http://localhost:8000/health`
+
+## Local Development Setup (Without Docker)
+
+Prerequisites: Python 3.12+, Node.js 20+, PostgreSQL, and Redis running locally.
+
+### 1. Backend & Celery Worker
 
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
-# Edit .env: set SARVAM_API_KEY, DATABASE_URL, and JWT_SECRET_KEY
-```
+# Edit .env: set SARVAM_API_KEY, DATABASE_URL, REDIS_URL, and JWT_SECRET_KEY
 
-Run migrations and start the FastAPI server:
-
-```powershell
-cd backend
 .\.venv\Scripts\alembic.exe upgrade head
 .\.venv\Scripts\uvicorn.exe app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-- Health check: `http://127.0.0.1:8000/health`
-- API docs: `http://127.0.0.1:8000/docs`
+In a second terminal, start the Celery worker:
 
-### 2. Frontend Setup (React + Vite)
+```powershell
+cd backend
+.\.venv\Scripts\celery.exe -A app.worker.celery_app:celery_app worker --loglevel=info --pool=solo
+```
 
-In a second terminal:
+> Note: `--pool=solo` is recommended on Windows for Celery.
+
+### 2. Frontend (React + Vite)
 
 ```powershell
 cd frontend
@@ -48,28 +63,31 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser (Vite proxies `/api` and `/health` to `http://127.0.0.1:8000`).
+Open `http://localhost:5173` (Vite proxies `/api` and `/health` to `http://127.0.0.1:8000`).
 
-## Phase 1 CLI Runner (Still Supported)
+## Phase 1 CLI Runner
 
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe scripts\process_book.py --pdf path\to\book.pdf --chapter 1
 ```
 
-## Running Tests & Frontend Build
+## Running Tests & Type Checks
 
 ```powershell
-# Backend test suite (Phase 1 + Phase 2)
-cd backend
-.\.venv\Scripts\pytest.exe
+# Backend test suite (49 tests covering Phases 1–4)
+backend\.venv\Scripts\python.exe -m pytest backend\tests -q
 
-# Frontend typecheck & production build
+# Frontend TypeScript check & production build
 cd frontend
+npx tsc --noEmit
 npm run build
 ```
 
-## Additional Documentation
+## Documentation
 
-- [Phase 1 Architecture](docs/phase1_architecture.md)
+- [Phase 1 — Core AI Pipeline & Architecture](docs/phase1_architecture.md)
+- [Phase 2 — Backend & Minimal Reader](docs/phase2_backend_and_reader.md)
+- [Phase 3 — Async Workers, Sequencing & Resilience](docs/phase3_async_workers_and_sequencing.md)
+- [Phase 4 — Learning Engine](docs/phase4_learning_engine.md)
 - [Reader Testing Guide](docs/reader_testing_guide.md)

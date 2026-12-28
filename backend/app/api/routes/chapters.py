@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
 import uuid
 from fastapi import APIRouter, Depends, Header, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai.providers.base import AIProvider
 from app.api.deps import (
     get_current_user,
+    get_provider_factory,
+    get_redis_client_dep,
+    get_session_factory,
     get_settings,
 )
 from app.core.config import Settings
@@ -33,12 +39,17 @@ from app.schemas.learning import (
     LearningPackResponse,
     RecallAttemptRequest,
     RecallAttemptResponse,
+    ReviewScheduleResponse,
+    VocabularyLookupRequest,
+    VocabularyLookupResponse,
 )
 from app.schemas.progress import ReadingProgressRequest, ReadingProgressResponse
 from app.services import (
     chapter_service,
     episode_service,
+    learning_engine_service,
     progress_service,
+    vocabulary_service,
 )
 from app.services.sequencing_service import (
     ACTIVE_JOB_STATUSES,
@@ -230,6 +241,38 @@ def get_chapter_reader(
 
 
 @router.post(
+    "/{chapter_id}/vocabulary",
+    response_model=VocabularyLookupResponse,
+)
+def lookup_contextual_vocabulary(
+    book_id: uuid.UUID,
+    chapter_id: uuid.UUID,
+    payload: VocabularyLookupRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+    provider_factory: Callable[[], AIProvider] | None = Depends(get_provider_factory),
+    redis_client: Any | None = Depends(get_redis_client_dep),
+) -> VocabularyLookupResponse:
+    """Explain a selected word in its exact paragraph context using Sarvam + Redis cache."""
+    provider = provider_factory() if provider_factory is not None else None
+    return vocabulary_service.lookup_contextual_vocabulary(
+        db,
+        book_id=book_id,
+        chapter_id=chapter_id,
+        user_id=current_user.id,
+        word=payload.word,
+        paragraph=payload.paragraph,
+        word_position=payload.word_position,
+        settings=settings,
+        session_factory=session_factory,
+        redis_client=redis_client,
+        provider=provider,
+    )
+
+
+@router.post(
     "/{chapter_id}/recall/{question_id}/attempt",
     response_model=RecallAttemptResponse,
     status_code=status.HTTP_201_CREATED,
@@ -241,14 +284,21 @@ def submit_recall_attempt(
     payload: RecallAttemptRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+    provider_factory: Callable[[], AIProvider] | None = Depends(get_provider_factory),
 ) -> RecallAttemptResponse:
-    return episode_service.submit_recall_attempt(
+    provider = provider_factory() if provider_factory is not None else None
+    return learning_engine_service.evaluate_and_record_recall_attempt(
         db,
         book_id=book_id,
         chapter_id=chapter_id,
         question_id=question_id,
         user_id=current_user.id,
         user_answer=payload.user_answer,
+        settings=settings,
+        session_factory=session_factory,
+        provider=provider,
     )
 
 
@@ -264,15 +314,46 @@ def submit_case_response(
     payload: CaseResponseRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+    provider_factory: Callable[[], AIProvider] | None = Depends(get_provider_factory),
 ) -> CaseResponseItem:
-    return episode_service.submit_case_response(
+    provider = provider_factory() if provider_factory is not None else None
+    return learning_engine_service.evaluate_and_record_case_response(
         db,
         book_id=book_id,
         chapter_id=chapter_id,
         case_study_id=case_study_id,
         user_id=current_user.id,
         user_response=payload.user_response,
+        settings=settings,
+        session_factory=session_factory,
+        provider=provider,
     )
+
+
+@router.post(
+    "/{chapter_id}/reviews/schedule",
+    response_model=ReviewScheduleResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def schedule_chapter_review(
+    book_id: uuid.UUID,
+    chapter_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ReviewScheduleResponse:
+    """Create the initial Day 1 spaced-repetition review schedule for a chapter."""
+    book, chapter = chapter_service.get_owned_chapter(
+        db, book_id=book_id, chapter_id=chapter_id, user_id=current_user.id
+    )
+    schedule = learning_engine_service.ensure_review_schedule(
+        db,
+        user_id=current_user.id,
+        book_id=book.id,
+        chapter_id=chapter.id,
+    )
+    return learning_engine_service._schedule_to_response(db, schedule)
 
 
 @router.put("/{chapter_id}/progress", response_model=ReadingProgressResponse)

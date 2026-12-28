@@ -225,16 +225,40 @@ def test_chapter_editing_and_validation(tmp_path: Path, sample_book_pdf: Path) -
 def test_episode_generation_retrieval_learning_and_progress(
     tmp_path: Path, sample_book_pdf: Path
 ) -> None:
+    def _route_request(request, _idx):
+        system_msg = request.system_prompt
+        user_msg = request.user_prompt
+        if "RecallEvaluation" in system_msg or "EXPECTED ANSWER POINTS:" in user_msg:
+            return make_json_response(
+                {
+                    "is_correct": True,
+                    "score": 0.9,
+                    "feedback": "Good explanation of daily compounding systems.",
+                    "strengths": ["Clear summary"],
+                    "missing_points": [],
+                }
+            )
+        if "CASE STUDY:" in user_msg:
+            return make_json_response(
+                {
+                    "score": 0.85,
+                    "explanatory_feedback": "Solid application of the two-minute starting rule.",
+                    "principles_applied": ["Daily repeatable system"],
+                    "missed_principles": [],
+                }
+            )
+        if "lesson_audits" in user_msg:
+            return make_json_response(_semantic_pass())
+        if "learning_generation" in system_msg or "recall_questions" in user_msg:
+            return make_json_response(_learning_payload())
+        if "story_bible" in user_msg or "episode_title" in user_msg:
+            return make_json_response(_episode_payload(passage_in_text=True))
+        if "verifications" in user_msg:
+            return make_json_response(_lesson_semantic_payload())
+        return make_json_response(_lesson_extraction_payload())
+
     def provider_factory():
-        return ScriptedMockProvider(
-            [
-                make_json_response(_lesson_extraction_payload()),
-                make_json_response(_lesson_semantic_payload()),
-                make_json_response(_episode_payload(passage_in_text=True)),
-                make_json_response(_semantic_pass()),
-                make_json_response(_learning_payload()),
-            ]
-        )
+        return ScriptedMockProvider(handler=_route_request)
 
     app, _ = _make_phase2_app(tmp_path, provider_factory=provider_factory)
     with TestClient(app) as client:

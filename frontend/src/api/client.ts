@@ -1,14 +1,21 @@
 import type {
   BookDetail,
   BookSummary,
+  CaseResponseResult,
   Chapter,
   ChapterBoundaryEdit,
   ChapterOpenResponse,
   ChapterReaderPayload,
+  LearningProgress,
   ProcessingJob,
   ReadingProgress,
+  RecallAttemptResult,
+  ReviewSchedule,
+  ReviewSituation,
+  ReviewSubmitResponse,
   TokenResponse,
   User,
+  VocabularyLookupResult,
 } from '../types/api';
 
 const API_BASE = '/api';
@@ -208,8 +215,8 @@ export const api = {
     chapterId: string,
     questionId: string,
     user_answer: string,
-  ): Promise<{ id: string; feedback: string | null }> {
-    return request(
+  ): Promise<RecallAttemptResult> {
+    return request<RecallAttemptResult>(
       `/books/${bookId}/chapters/${chapterId}/recall/${questionId}/attempt`,
       {
         method: 'POST',
@@ -225,8 +232,8 @@ export const api = {
     chapterId: string,
     caseStudyId: string,
     user_response: string,
-  ): Promise<{ id: string; ai_feedback: string | null }> {
-    return request(
+  ): Promise<CaseResponseResult> {
+    return request<CaseResponseResult>(
       `/books/${bookId}/chapters/${chapterId}/case-study/${caseStudyId}/respond`,
       {
         method: 'POST',
@@ -234,5 +241,71 @@ export const api = {
       },
       token,
     );
+  },
+
+  lookupVocabulary(
+    token: string,
+    bookId: string,
+    chapterId: string,
+    word: string,
+    paragraph: string,
+    word_position: number,
+  ): Promise<VocabularyLookupResult> {
+    return request<VocabularyLookupResult>(
+      `/books/${bookId}/chapters/${chapterId}/vocabulary`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ word, paragraph, word_position }),
+      },
+      token,
+    );
+  },
+
+  scheduleChapterReview(
+    token: string,
+    bookId: string,
+    chapterId: string,
+  ): Promise<ReviewSchedule> {
+    return request<ReviewSchedule>(
+      `/books/${bookId}/chapters/${chapterId}/reviews/schedule`,
+      { method: 'POST' },
+      token,
+    );
+  },
+
+  listReviews(
+    token: string,
+    options: { due_only?: boolean; book_id?: string } = {},
+  ): Promise<ReviewSchedule[]> {
+    const params = new URLSearchParams();
+    if (options.due_only) params.set('due_only', 'true');
+    if (options.book_id) params.set('book_id', options.book_id);
+    const qs = params.toString();
+    return request<ReviewSchedule[]>(`/reviews${qs ? `?${qs}` : ''}`, {}, token);
+  },
+
+  getReviewSituation(token: string, scheduleId: string): Promise<ReviewSituation> {
+    return request<ReviewSituation>(`/reviews/${scheduleId}/situation`, {}, token);
+  },
+
+  submitReview(
+    token: string,
+    scheduleId: string,
+    user_response: string,
+    rating?: number,
+  ): Promise<ReviewSubmitResponse> {
+    return request<ReviewSubmitResponse>(
+      `/reviews/${scheduleId}/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ user_response, rating: rating ?? null }),
+      },
+      token,
+    );
+  },
+
+  getLearningProgress(token: string, bookId?: string): Promise<LearningProgress> {
+    const qs = bookId ? `?book_id=${encodeURIComponent(bookId)}` : '';
+    return request<LearningProgress>(`/progress${qs}`, {}, token);
   },
 };

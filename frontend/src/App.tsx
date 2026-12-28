@@ -3,6 +3,7 @@ import { api } from './api/client';
 import { AuthView } from './components/AuthView';
 import { BookLibrary } from './components/BookLibrary';
 import { ChapterEditor } from './components/ChapterEditor';
+import { LearningDashboard } from './components/LearningDashboard';
 import { ReaderView } from './components/ReaderView';
 import type { BookDetail, BookSummary, Chapter, TokenResponse, User } from './types/api';
 
@@ -10,6 +11,7 @@ const TOKEN_STORAGE_KEY = 'lexilight_access_token';
 
 type AppRoute =
   | { view: 'library' }
+  | { view: 'learning' }
   | { view: 'chapters'; bookId: string }
   | { view: 'reader'; bookId: string; chapterId: string; triggerGeneration: boolean };
 
@@ -111,6 +113,13 @@ export function App() {
             LexiLight
           </button>
           <div className="header-user">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setRoute({ view: 'learning' })}
+            >
+              Progress &amp; Reviews
+            </button>
             {user && (
               <span className="user-badge">
                 {user.full_name} · ${user.current_spend_usd.toFixed(4)} / $
@@ -133,6 +142,13 @@ export function App() {
             onSelectBook={openBook}
             onBookUploaded={handleBookUploaded}
             onBookDeleted={handleBookDeleted}
+          />
+        )}
+
+        {route.view === 'learning' && (
+          <LearningDashboard
+            token={token}
+            onBack={() => setRoute({ view: 'library' })}
           />
         )}
 

@@ -324,6 +324,12 @@ def get_learning_pack(
             RecallQuestionResponse(
                 id=q.id,
                 question_code=q.question_code,
+                question_type=q.question_type
+                or {
+                    "foundational": "conceptual",
+                    "applied": "application",
+                    "synthesis": "reflection",
+                }.get(q.difficulty, "conceptual"),
                 lesson_id=q.lesson_id,
                 question=q.question,
                 expected_answer_points=list(q.expected_answer_points or []),

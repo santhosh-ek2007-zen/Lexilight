@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api/client';
-import type { ChapterReaderPayload, ProcessingJob } from '../types/api';
+import type {
+  CaseResponseResult,
+  ChapterReaderPayload,
+  ProcessingJob,
+  RecallAttemptResult,
+  VocabularyLookupResult,
+} from '../types/api';
 
 interface ReaderViewProps {
   token: string;
@@ -46,9 +52,15 @@ export function ReaderView({
   const [completed, setCompleted] = useState(false);
 
   const [recallAnswers, setRecallAnswers] = useState<Record<string, string>>({});
-  const [recallFeedback, setRecallFeedback] = useState<Record<string, string>>({});
+  const [recallResults, setRecallResults] = useState<Record<string, RecallAttemptResult>>({});
+  const [recallSubmitting, setRecallSubmitting] = useState<Record<string, boolean>>({});
   const [caseAnswer, setCaseAnswer] = useState('');
-  const [caseFeedback, setCaseFeedback] = useState<string | null>(null);
+  const [caseResult, setCaseResult] = useState<CaseResponseResult | null>(null);
+  const [caseSubmitting, setCaseSubmitting] = useState(false);
+
+  const [vocabLoading, setVocabLoading] = useState(false);
+  const [vocabResult, setVocabResult] = useState<VocabularyLookupResult | null>(null);
+  const [vocabError, setVocabError] = useState<string | null>(null);
 
   async function loadReaderData() {
     setError(null);
@@ -208,23 +220,81 @@ export function ReaderView({
   async function handleRecallSubmit(questionId: string) {
     const answer = (recallAnswers[questionId] || '').trim();
     if (!answer) return;
-    const res = await api.submitRecallAttempt(token, bookId, chapterId, questionId, answer);
-    setRecallFeedback((prev) => ({
-      ...prev,
-      [questionId]: res.feedback || 'Answer recorded.',
-    }));
+    setRecallSubmitting((prev) => ({ ...prev, [questionId]: true }));
+    try {
+      const res = await api.submitRecallAttempt(token, bookId, chapterId, questionId, answer);
+      setRecallResults((prev) => ({ ...prev, [questionId]: res }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to evaluate answer.');
+    } finally {
+      setRecallSubmitting((prev) => ({ ...prev, [questionId]: false }));
+    }
   }
 
   async function handleCaseSubmit(caseStudyId: string) {
     if (!caseAnswer.trim()) return;
-    const res = await api.submitCaseResponse(
-      token,
-      bookId,
-      chapterId,
-      caseStudyId,
-      caseAnswer.trim(),
+    setCaseSubmitting(true);
+    try {
+      const res = await api.submitCaseResponse(
+        token,
+        bookId,
+        chapterId,
+        caseStudyId,
+        caseAnswer.trim(),
+      );
+      setCaseResult(res);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to evaluate case response.');
+    } finally {
+      setCaseSubmitting(false);
+    }
+  }
+
+  async function handleWordSelect(word: string, paragraph: string, wordPosition: number) {
+    const cleaned = word.replace(/^[^\w]+|[^\w]+$/g, '');
+    if (!cleaned) return;
+    setVocabLoading(true);
+    setVocabError(null);
+    try {
+      const res = await api.lookupVocabulary(
+        token,
+        bookId,
+        chapterId,
+        cleaned,
+        paragraph,
+        wordPosition,
+      );
+      setVocabResult(res);
+    } catch (err) {
+      setVocabError(err instanceof ApiError ? err.message : 'Vocabulary lookup failed.');
+    } finally {
+      setVocabLoading(false);
+    }
+  }
+
+  function renderSelectableParagraph(para: string, key: string | number) {
+    const tokens = para.split(/(\s+)/);
+    let wordIndex = 0;
+    return (
+      <p key={key}>
+        {tokens.map((tok, i) => {
+          if (/^\s+$/.test(tok) || !tok) {
+            return <span key={i}>{tok}</span>;
+          }
+          const pos = wordIndex++;
+          return (
+            <span
+              key={i}
+              className="vocab-word"
+              title="Click for contextual meaning"
+              onClick={() => handleWordSelect(tok, para, pos)}
+            >
+              {tok}
+            </span>
+          );
+        })}
+      </p>
     );
-    setCaseFeedback(res.ai_feedback || 'Response recorded.');
   }
 
   if (loading) {
@@ -393,13 +463,52 @@ export function ReaderView({
               )}
             </div>
             <h2 className="story-title">{reader.episode.episode_title}</h2>
+            <p className="muted" style={{ fontSize: '0.85rem', marginBottom: '0.75rem' }}>
+              Tip: Click any word in the story to see its contextual meaning.
+            </p>
+            {(vocabLoading || vocabResult || vocabError) && (
+              <aside className="vocab-popover" aria-live="polite">
+                <div className="vocab-popover-header">
+                  <strong>
+                    {vocabLoading
+                      ? 'Looking up contextual meaning…'
+                      : vocabResult
+                        ? `${vocabResult.word} (${vocabResult.part_of_speech})`
+                        : 'Vocabulary Lookup'}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      setVocabResult(null);
+                      setVocabError(null);
+                    }}
+                  >
+                    Close
+                  </button>
+                </div>
+                {vocabError && <p className="error-text">{vocabError}</p>}
+                {vocabResult && !vocabLoading && (
+                  <>
+                    <p>
+                      <strong>Definition:</strong> {vocabResult.concise_definition}
+                    </p>
+                    <p>
+                      <strong>In this paragraph:</strong> {vocabResult.contextual_explanation}
+                    </p>
+                    <span className="muted" style={{ fontSize: '0.78rem' }}>
+                      {vocabResult.cache_hit ? 'Cached (Redis)' : 'Fresh from Sarvam'} · pos{' '}
+                      {vocabResult.word_position} · {vocabResult.model_version}
+                    </span>
+                  </>
+                )}
+              </aside>
+            )}
             <div className="story-prose">
               {reader.episode.narrative_text
                 .split(/\n\n+/)
                 .filter((p) => p.trim())
-                .map((para, idx) => (
-                  <p key={idx}>{para}</p>
-                ))}
+                .map((para, idx) => renderSelectableParagraph(para, idx))}
             </div>
 
             {reader.episode.lesson_links.length > 0 && (
@@ -474,18 +583,35 @@ export function ReaderView({
                     <button
                       type="button"
                       className="btn-secondary"
+                      disabled={Boolean(recallSubmitting[q.id])}
                       onClick={() => handleRecallSubmit(q.id)}
                     >
-                      Check Understanding
+                      {recallSubmitting[q.id] ? 'Evaluating…' : 'Check Understanding'}
                     </button>
-                    {recallFeedback[q.id] && (
+                    {recallResults[q.id] && (
                       <div className="feedback-box">
-                        <strong>Feedback:</strong> {recallFeedback[q.id]}
-                        <ul>
-                          {q.expected_answer_points.map((pt, i) => (
-                            <li key={i}>{pt}</li>
-                          ))}
-                        </ul>
+                        <div className="lesson-card-header">
+                          <strong>
+                            {recallResults[q.id].is_correct ? 'Understood' : 'Needs Review'}
+                          </strong>
+                          {recallResults[q.id].score !== null && (
+                            <span className="pill">
+                              Score: {Math.round((recallResults[q.id].score ?? 0) * 100)}%
+                            </span>
+                          )}
+                        </div>
+                        <p>{recallResults[q.id].feedback}</p>
+                        {recallResults[q.id].strengths.length > 0 && (
+                          <p>
+                            <strong>Strengths:</strong> {recallResults[q.id].strengths.join('; ')}
+                          </p>
+                        )}
+                        {recallResults[q.id].missing_points.length > 0 && (
+                          <p>
+                            <strong>Key points to revisit:</strong>{' '}
+                            {recallResults[q.id].missing_points.join('; ')}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -510,15 +636,36 @@ export function ReaderView({
                 <button
                   type="button"
                   className="btn-primary"
+                  disabled={caseSubmitting}
                   onClick={() =>
                     handleCaseSubmit(reader.learning_pack!.case_study!.id)
                   }
                 >
-                  Submit Case Response
+                  {caseSubmitting ? 'Evaluating Decision…' : 'Submit Case Response'}
                 </button>
-                {caseFeedback && (
+                {caseResult && (
                   <div className="feedback-box">
-                    <strong>Guidance:</strong> {caseFeedback}
+                    <div className="lesson-card-header">
+                      <strong>Explanatory Feedback</strong>
+                      {caseResult.score !== null && (
+                        <span className="pill">
+                          Score: {Math.round((caseResult.score ?? 0) * 100)}%
+                        </span>
+                      )}
+                    </div>
+                    <p>{caseResult.ai_feedback}</p>
+                    {caseResult.principles_applied.length > 0 && (
+                      <p>
+                        <strong>Principles applied:</strong>{' '}
+                        {caseResult.principles_applied.join(', ')}
+                      </p>
+                    )}
+                    {caseResult.missed_principles.length > 0 && (
+                      <p>
+                        <strong>Principles to strengthen:</strong>{' '}
+                        {caseResult.missed_principles.join(', ')}
+                      </p>
+                    )}
                   </div>
                 )}
               </section>

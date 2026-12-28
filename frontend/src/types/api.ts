@@ -141,11 +141,145 @@ export interface VerifiedLessonFallback {
 export interface RecallQuestion {
   id: string;
   question_code: string;
+  question_type?: string | null;
   lesson_id: string | null;
   question: string;
   expected_answer_points: string[];
   explanation_feedback: string;
   difficulty: string;
+}
+
+export interface RecallAttemptResult {
+  id: string;
+  recall_question_id: string;
+  user_answer: string;
+  is_correct: boolean | null;
+  score: number | null;
+  feedback: string | null;
+  strengths: string[];
+  missing_points: string[];
+  created_at: string;
+}
+
+export interface CaseResponseResult {
+  id: string;
+  case_study_id: string;
+  user_response: string;
+  ai_feedback: string | null;
+  score: number | null;
+  principles_applied: string[];
+  missed_principles: string[];
+  created_at: string;
+}
+
+export interface VocabularyLookupResult {
+  word: string;
+  normalized_word: string;
+  word_position: number;
+  part_of_speech: string;
+  concise_definition: string;
+  contextual_explanation: string;
+  model_version: string;
+  prompt_version: string;
+  cache_hit: boolean;
+  cache_key: string;
+}
+
+export interface ReviewHistoryItem {
+  id: string;
+  review_schedule_id: string;
+  rating: number;
+  notes: string | null;
+  situation_title: string | null;
+  situation_scenario: string | null;
+  challenge_question: string | null;
+  user_response: string | null;
+  ai_feedback: string | null;
+  score: number | null;
+  interval_days_after: number | null;
+  reviewed_at: string;
+}
+
+export interface ReviewSchedule {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  chapter_index: number | null;
+  chapter_title: string | null;
+  lesson_id: string | null;
+  next_review_at: string;
+  interval_days: number;
+  ease_factor: number;
+  repetitions: number;
+  status: string;
+  is_due: boolean;
+  has_pending_situation: boolean;
+  history: ReviewHistoryItem[];
+}
+
+export interface ReviewSituation {
+  schedule_id: string;
+  chapter_id: string;
+  chapter_title: string;
+  repetition_number: number;
+  interval_days: number;
+  title: string;
+  scenario: string;
+  challenge_question: string;
+  key_principles_to_apply: string[];
+  linked_lesson_codes: string[];
+}
+
+export interface ReviewSubmitResponse {
+  schedule: ReviewSchedule;
+  history_entry: ReviewHistoryItem;
+  principles_applied: string[];
+  missed_principles: string[];
+}
+
+export interface LearningProgress {
+  book_id: string | null;
+  chapters_read: number;
+  lessons_studied: number;
+  questions_answered: number;
+  case_studies_completed: number;
+  reviews_due: number;
+  reviews_completed: number;
+  reading_completion: {
+    chapters_read: number;
+    total_chapters: number;
+    completion_rate: number;
+  };
+  demonstrated_understanding: {
+    lessons_studied: number;
+    total_verified_lessons: number;
+    questions_answered: number;
+    total_questions: number;
+    questions_correct: number;
+    average_recall_score: number | null;
+    case_studies_completed: number;
+    total_case_studies: number;
+    average_case_score: number | null;
+    reviews_due: number;
+    reviews_completed: number;
+    understanding_rate: number;
+  };
+  chapters: Array<{
+    book_id: string;
+    chapter_id: string;
+    chapter_index: number;
+    chapter_title: string;
+    reading_completed: boolean;
+    lessons_studied: number;
+    total_verified_lessons: number;
+    questions_answered: number;
+    total_questions: number;
+    questions_correct: number;
+    case_study_completed: boolean;
+    reviews_due: number;
+    reviews_completed: number;
+    understanding_demonstrated: boolean;
+  }>;
 }
 
 export interface CaseStudy {

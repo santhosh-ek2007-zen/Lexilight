@@ -602,3 +602,36 @@ input:user-invalid {
     transform: rotate(360deg);
   }
 }
+
+
+.vocab-word {
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background-color 0.12s ease;
+}
+
+.vocab-word:hover {
+  background-color: rgba(180, 130, 50, 0.18);
+}
+
+.vocab-popover {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.9rem 1.1rem;
+  margin-bottom: 1rem;
+  background: #fdfbf5;
+}
+
+.vocab-popover-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.45rem;
+}
+
+.progress-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}

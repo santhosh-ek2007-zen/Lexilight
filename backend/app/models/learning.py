@@ -31,6 +31,7 @@ class RecallQuestion(Base):
         UUIDType, ForeignKey("lessons.id", ondelete="SET NULL"), nullable=True
     )
     question_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    question_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     expected_answer_points: Mapped[list[str]] = mapped_column(JSONType, nullable=False)
     explanation_feedback: Mapped[str] = mapped_column(Text, nullable=False)
@@ -61,6 +62,7 @@ class RecallAttempt(Base):
     is_correct: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
     feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evaluation_details: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -117,6 +119,7 @@ class CaseResponse(Base):
     user_response: Mapped[str] = mapped_column(Text, nullable=False)
     ai_feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    evaluation_details: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -147,6 +150,7 @@ class ReviewSchedule(Base, TimestampMixin):
     ease_factor: Mapped[float] = mapped_column(Float, default=2.5, nullable=False)
     repetitions: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="scheduled", nullable=False)
+    pending_situation: Mapped[dict | None] = mapped_column(JSONType, nullable=True)
 
     history: Mapped[list[ReviewHistory]] = relationship(
         back_populates="schedule", cascade="all, delete-orphan"
@@ -167,6 +171,13 @@ class ReviewHistory(Base):
     )
     rating: Mapped[int] = mapped_column(Integer, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    situation_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    situation_scenario: Mapped[str | None] = mapped_column(Text, nullable=True)
+    challenge_question: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    interval_days_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reviewed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )

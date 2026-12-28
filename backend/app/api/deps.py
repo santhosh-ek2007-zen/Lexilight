@@ -31,8 +31,14 @@ def get_session_factory(request: Request) -> sessionmaker[Session]:
     return request.app.state.session_factory
 
 
+from typing import Any
+
 def get_provider_factory(request: Request) -> Callable[[], AIProvider] | None:
     return getattr(request.app.state, "provider_factory", None)
+
+
+def get_redis_client_dep(request: Request) -> Any | None:
+    return getattr(request.app.state, "redis_client", None)
 
 
 def get_current_user(

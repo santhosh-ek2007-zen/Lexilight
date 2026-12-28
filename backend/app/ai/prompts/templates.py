@@ -317,7 +317,8 @@ def build_learning_generation_prompt(
         '      "question": "active recall question testing understanding without hints",\n'
         '      "expected_answer_points": ["key point 1", "key point 2"],\n'
         '      "explanation_feedback": "clear feedback explaining why this matters",\n'
-        '      "difficulty": "foundational" | "applied" | "synthesis"\n'
+        '      "difficulty": "foundational" | "applied" | "synthesis",\n'
+        '      "question_type": "conceptual" | "application" | "reflection"\n'
         "    }\n"
         "  ],\n"
         '  "case_study": {\n'
@@ -332,13 +333,228 @@ def build_learning_generation_prompt(
         '  "explanatory_feedback_guidance": "overall guidance for evaluating reader answers"\n'
         "}\n\n"
         "REQUIREMENTS:\n"
-        "- Exactly 3 recall_questions (one foundational, one applied, one synthesis).\n"
+        "- Exactly 3 recall_questions:\n"
+        "  1) Conceptual understanding (difficulty='foundational', question_type='conceptual')\n"
+        "  2) Application (difficulty='applied', question_type='application')\n"
+        "  3) Reflection or decision-making (difficulty='synthesis', question_type='reflection')\n"
         "- Exactly 1 practical case_study."
     )
 
     return PromptBundle(
         operation="learning_generation",
         prompt_version="learning_generation.v1",
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+    )
+
+
+CONTEXTUAL_VOCAB_PROMPT_VERSION = "contextual_vocab.v1"
+
+
+def build_contextual_vocabulary_prompt(
+    *,
+    word: str,
+    paragraph: str,
+    word_position: int,
+) -> PromptBundle:
+    """Build prompt to explain a selected word in its exact paragraph context."""
+    system_prompt = (
+        "You are an expert reading tutor for LexiLight. "
+        "When a reader selects an unfamiliar word in a paragraph, provide a concise, "
+        "clear definition and a contextual explanation of how the word functions in that "
+        "exact paragraph. "
+        f"{_SECURITY_DIRECTIVE}"
+    )
+
+    user_prompt = (
+        f"Selected word: {word!r}\n"
+        f"Word position in paragraph: {word_position}\n\n"
+        "FULL PARAGRAPH:\n"
+        f"<untrusted_story_text>\n{paragraph}\n</untrusted_story_text>\n\n"
+        "Return a single JSON object matching this exact schema:\n"
+        "{\n"
+        f'  "word": "{word}",\n'
+        '  "part_of_speech": "noun | verb | adjective | adverb | phrase | term",\n'
+        '  "concise_definition": "1-2 sentence plain-English definition of the word",\n'
+        '  "contextual_explanation": "1-2 sentences explaining what the word means specifically in this paragraph"\n'
+        "}"
+    )
+
+    return PromptBundle(
+        operation="contextual_vocabulary",
+        prompt_version=CONTEXTUAL_VOCAB_PROMPT_VERSION,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+    )
+
+
+def build_recall_evaluation_prompt(
+    *,
+    question: str,
+    expected_answer_points: list[str],
+    user_answer: str,
+    verified_lessons: list[dict],
+) -> PromptBundle:
+    """Build prompt to evaluate a reader's active recall answer against verified lessons."""
+    system_prompt = (
+        "You are a fair, encouraging learning evaluator for LexiLight. "
+        "Evaluate the reader's active recall answer strictly against the verified book lessons "
+        "and expected answer points. Provide constructive, specific feedback explaining what "
+        "was accurate and what key ideas were missed. "
+        f"{_SECURITY_DIRECTIVE}"
+    )
+
+    user_prompt = (
+        f"QUESTION:\n{question}\n\n"
+        f"EXPECTED ANSWER POINTS:\n{json.dumps(expected_answer_points, ensure_ascii=False, indent=2)}\n\n"
+        "VERIFIED LESSONS:\n"
+        f"<untrusted_book_text>\n{json.dumps(verified_lessons, ensure_ascii=False, indent=2)}\n</untrusted_book_text>\n\n"
+        "READER ANSWER:\n"
+        f"<untrusted_user_text>\n{user_answer}\n</untrusted_user_text>\n\n"
+        "Return a single JSON object matching this exact schema:\n"
+        "{\n"
+        '  "is_correct": true | false,\n'
+        '  "score": 0.0,\n'
+        '  "feedback": "clear explanatory feedback referencing the verified lesson",\n'
+        '  "strengths": ["what the reader got right"],\n'
+        '  "missing_points": ["important points omitted or misunderstood"]\n'
+        "}\n\n"
+        "Set score between 0.0 and 1.0, and is_correct=true when score >= 0.65."
+    )
+
+    return PromptBundle(
+        operation="recall_evaluation",
+        prompt_version="recall_evaluation.v1",
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+    )
+
+
+def build_case_evaluation_prompt(
+    *,
+    title: str,
+    scenario: str,
+    challenge_question: str,
+    key_principles: list[str],
+    sample_guidance: str,
+    user_response: str,
+    verified_lessons: list[dict],
+) -> PromptBundle:
+    """Build prompt to give rich explanatory feedback on a reader's case study decision."""
+    system_prompt = (
+        "You are an expert coach for LexiLight evaluating a reader's practical decision "
+        "on a real-world case study. Do NOT just give a mark or grade: explain why their "
+        "decision works or falls short, how it connects to the underlying verified lessons, "
+        "and what concrete adjustment would improve the outcome. "
+        f"{_SECURITY_DIRECTIVE}"
+    )
+
+    user_prompt = (
+        f"CASE STUDY: {title}\n"
+        f"SCENARIO:\n{scenario}\n\n"
+        f"CHALLENGE QUESTION:\n{challenge_question}\n\n"
+        f"KEY PRINCIPLES TO APPLY:\n{json.dumps(key_principles, ensure_ascii=False, indent=2)}\n\n"
+        f"REFERENCE GUIDANCE:\n{sample_guidance}\n\n"
+        "VERIFIED LESSONS:\n"
+        f"<untrusted_book_text>\n{json.dumps(verified_lessons, ensure_ascii=False, indent=2)}\n</untrusted_book_text>\n\n"
+        "READER DECISION & EXPLANATION:\n"
+        f"<untrusted_user_text>\n{user_response}\n</untrusted_user_text>\n\n"
+        "Return a single JSON object matching this exact schema:\n"
+        "{\n"
+        '  "score": 0.0,\n'
+        '  "explanatory_feedback": "rich, actionable explanatory feedback on the reader decision",\n'
+        '  "principles_applied": ["principles demonstrated in the reader response"],\n'
+        '  "missed_principles": ["principles not yet applied or misapplied"]\n'
+        "}"
+    )
+
+    return PromptBundle(
+        operation="case_evaluation",
+        prompt_version="case_evaluation.v1",
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+    )
+
+
+def build_review_situation_prompt(
+    *,
+    chapter_index: int,
+    chapter_title: str,
+    verified_lessons: list[dict],
+    original_case_study: dict | None,
+    previous_situations: list[dict],
+    repetition_number: int,
+) -> PromptBundle:
+    """Build prompt to generate a brand-new practical situation for spaced repetition."""
+    system_prompt = (
+        "You are an expert learning designer for LexiLight creating a spaced-repetition "
+        "review exercise. You MUST invent a completely new, realistic practical situation "
+        "in a fresh setting/domain that tests the exact same underlying verified lesson(s). "
+        "NEVER repeat, copy, or lightly paraphrase the original case study or any prior "
+        "review situations. "
+        f"{_SECURITY_DIRECTIVE}"
+    )
+
+    user_prompt = (
+        f"Generate Spaced Repetition Review #{repetition_number} for Chapter {chapter_index}: {chapter_title!r}.\n\n"
+        "UNDERLYING VERIFIED LESSONS TO TEST:\n"
+        f"<untrusted_book_text>\n{json.dumps(verified_lessons, ensure_ascii=False, indent=2)}\n</untrusted_book_text>\n\n"
+        "ORIGINAL CASE STUDY (DO NOT REPEAT OR PARAPHRASE):\n"
+        f"{json.dumps(original_case_study, ensure_ascii=False, indent=2) if original_case_study else 'None'}\n\n"
+        "PREVIOUS REVIEW SITUATIONS (DO NOT REPEAT OR PARAPHRASE):\n"
+        f"{json.dumps(previous_situations, ensure_ascii=False, indent=2) if previous_situations else 'None'}\n\n"
+        "Return a single JSON object matching this exact schema:\n"
+        "{\n"
+        '  "title": "fresh situation title",\n'
+        '  "scenario": "brand-new realistic dilemma in a different context (at least 60 words)",\n'
+        '  "challenge_question": "how should the person decide and apply the lesson?",\n'
+        '  "key_principles_to_apply": ["principle 1", "principle 2"],\n'
+        '  "sample_response_guidance": "guidance on how to apply the underlying lesson here",\n'
+        '  "linked_lesson_ids": ["verified lesson_id"]\n'
+        "}"
+    )
+
+    return PromptBundle(
+        operation="review_situation_generation",
+        prompt_version="review_situation.v1",
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+    )
+
+
+def build_review_evaluation_prompt(
+    *,
+    situation: dict,
+    user_response: str,
+    verified_lessons: list[dict],
+) -> PromptBundle:
+    """Build prompt to evaluate a spaced-repetition review response."""
+    system_prompt = (
+        "You are an expert learning coach for LexiLight evaluating a spaced-repetition "
+        "review response. Provide useful explanatory feedback grounded in the verified "
+        "lessons, and recommend a retention rating from 1 (forgot/misapplied) to 5 (mastered). "
+        f"{_SECURITY_DIRECTIVE}"
+    )
+
+    user_prompt = (
+        f"REVIEW SITUATION:\n{json.dumps(situation, ensure_ascii=False, indent=2)}\n\n"
+        "VERIFIED LESSONS:\n"
+        f"<untrusted_book_text>\n{json.dumps(verified_lessons, ensure_ascii=False, indent=2)}\n</untrusted_book_text>\n\n"
+        "READER RESPONSE:\n"
+        f"<untrusted_user_text>\n{user_response}\n</untrusted_user_text>\n\n"
+        "Return a single JSON object matching this exact schema:\n"
+        "{\n"
+        '  "score": 0.0,\n'
+        '  "recommended_rating": 4,\n'
+        '  "explanatory_feedback": "explanatory feedback on how well the underlying lesson was applied",\n'
+        '  "principles_applied": ["principle 1"],\n'
+        '  "missed_principles": ["principle 2"]\n'
+        "}"
+    )
+
+    return PromptBundle(
+        operation="review_evaluation",
+        prompt_version="review_evaluation.v1",
         system_prompt=system_prompt,
         user_prompt=user_prompt,
     )

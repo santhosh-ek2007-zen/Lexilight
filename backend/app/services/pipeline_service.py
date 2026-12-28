@@ -310,6 +310,7 @@ def persist_learning_pack(
                     chapter_id=chapter.id,
                     lesson_id=linked_lesson.id if linked_lesson else None,
                     question_code=q.question_id,
+                    question_type=q.question_type,
                     question=q.question,
                     expected_answer_points=q.expected_answer_points,
                     explanation_feedback=q.explanation_feedback,
