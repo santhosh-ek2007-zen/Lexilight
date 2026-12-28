@@ -2,34 +2,71 @@
 
 **LexiLight** transforms self-help books into engaging, interconnected story episodes while preserving the original author's lessons and reinforcing retention through active recall questions and practical case studies.
 
-## Current Status: Phase 1 — Core AI Pipeline
+## Current Status: Phase 2 — Backend & Minimal Reader
 
-Phase 1 implements the standalone Python AI pipeline in [backend/](backend/):
+Phase 2 integrates the proven Phase 1 AI pipeline into a full-stack web application:
 
-- **PDF Extraction** ([pdf_extraction.py](backend/app/pipelines/pdf_extraction.py)): Page-by-page extraction via `pdfplumber` and `pypdf`, preserving 1-indexed page numbers, paragraph boundaries, empty-page detection, and malformed PDF handling.
-- **Chapter Detection & Boundary Editing** ([chapter_detection.py](backend/app/pipelines/chapter_detection.py)): Detects chapter headings across varied formats while filtering Table of Contents pages, with interactive CLI confirmation/editing and structured boundary updates.
-- **Centralized Sarvam AI Gateway** ([gateway.py](backend/app/ai/gateway.py), [sarvam.py](backend/app/ai/providers/sarvam.py)): Environment-based credentials, strict JSON/Pydantic validation, retries, token/cost telemetry, secret redaction in logs, per-book/per-user spending limits, and prompt-injection delimiters (`<untrusted_book_text>` / `<untrusted_story_text>`).
-- **Two-Level Lesson Extraction & Verification** ([lesson_extraction.py](backend/app/pipelines/lesson_extraction.py), [lesson_verification.py](backend/app/pipelines/lesson_verification.py)): Extracts structured lessons, verifies source quotations and page citations programmatically, and audits meaning preservation via AI.
-- **Story Bible & Sequential Episode Pipeline** ([story_bible.py](backend/app/pipelines/story_bible.py), [story_generation.py](backend/app/pipelines/story_generation.py), [story_verification.py](backend/app/pipelines/story_verification.py)): Separates immutable Fixed Canon from versioned Dynamic Story State, runs 6 validation checks with up to 2 retries, and falls back safely without mutating state on failure.
-- **Learning Pack Generation** ([learning_generation.py](backend/app/pipelines/learning_generation.py)): Produces 3 active recall questions and 1 practical case study per chapter.
-- **CLI Runner** ([process_book.py](backend/scripts/process_book.py)): Executes the full Phase 1 pipeline for a selected chapter and writes JSON, telemetry, Story Bible snapshots, and a Markdown reader preview.
+- **FastAPI Backend & Auth** ([backend/app/main.py](backend/app/main.py), [auth.py](backend/app/api/routes/auth.py)): JWT authentication (`/api/auth/register`, `/api/auth/login`, `/api/auth/me`) and strict user ownership enforcement on all books, chapters, jobs, episodes, and progress endpoints.
+- **PostgreSQL, SQLAlchemy & Alembic** ([models/](backend/app/models/), [alembic/](backend/alembic/)): 17 relational tables including `users`, `books`, `chapters`, `lessons`, `story_bibles`, `story_states`, `story_episodes`, `story_lesson_links`, `recall_questions`, `recall_attempts`, `case_studies`, `case_responses`, `review_schedules`, `review_history`, `reading_progress`, `processing_jobs`, and `ai_usage_logs`.
+- **Persistent AI Usage & Concurrency-Safe Budgets** ([budget_service.py](backend/app/services/budget_service.py)): `PersistentAIGateway` persists every AI call to `ai_usage_logs` and enforces per-user and per-book USD spending limits inside database transactions.
+- **Private PDF Storage** ([local.py](backend/app/storage/local.py)): Validates `.pdf` extension, MIME type, file size, `%PDF-` signature, and readable PDF content, with cleanup on failure or deletion.
+- **Framework-Agnostic Background Pipeline** ([pipeline_service.py](backend/app/services/pipeline_service.py)): Executes the Phase 1 pipeline via FastAPI `BackgroundTasks` without importing FastAPI (ready for Celery in a future phase; note that `BackgroundTasks` is not durable across server restarts).
+- **React + Vite Reader** ([frontend/](frontend/)): Login/register, book library, PDF upload, chapter boundary confirmation & editing, story episode reader with woven lesson links, verified lesson fallback, active recall & case study practice, and reading progress tracking.
 
-## Quickstart (Phase 1)
+## Quickstart (Phase 2 Web App)
+
+### 1. Backend & Database Setup
+
+Create a PostgreSQL database named `lexilight`, then configure `backend/.env`:
 
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
-# Edit .env and set SARVAM_API_KEY
-.\.venv\Scripts\python.exe scripts\process_book.py --pdf path\to\book.pdf --chapter 1
+# Edit .env: set SARVAM_API_KEY, DATABASE_URL, and JWT_SECRET_KEY
 ```
 
-## Running Tests
+Run migrations and start the FastAPI server:
 
 ```powershell
 cd backend
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\uvicorn.exe app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+- Health check: `http://127.0.0.1:8000/health`
+- API docs: `http://127.0.0.1:8000/docs`
+
+### 2. Frontend Setup (React + Vite)
+
+In a second terminal:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173` in your browser (Vite proxies `/api` and `/health` to `http://127.0.0.1:8000`).
+
+## Phase 1 CLI Runner (Still Supported)
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe scripts\process_book.py --pdf path\to\book.pdf --chapter 1
+```
+
+## Running Tests & Frontend Build
+
+```powershell
+# Backend test suite (Phase 1 + Phase 2)
+cd backend
 .\.venv\Scripts\pytest.exe
+
+# Frontend typecheck & production build
+cd frontend
+npm run build
 ```
 
 ## Additional Documentation
