@@ -13,6 +13,7 @@ from app.models.learning import (
 from app.models.progress import ProcessingJob, ReadingProgress
 from app.models.story import StoryBible, StoryEpisode, StoryLessonLink, StoryState
 from app.models.user import User
+from app.models.voice import VoiceTeachBackAttempt
 
 __all__ = [
     "User",
@@ -32,4 +33,5 @@ __all__ = [
     "ReadingProgress",
     "ProcessingJob",
     "AIUsageLog",
+    "VoiceTeachBackAttempt",
 ]

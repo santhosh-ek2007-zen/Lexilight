@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 import uuid
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from kombu.exceptions import OperationalError as CeleryBrokerError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai.providers.base import AIProvider
@@ -58,6 +59,17 @@ from app.services.sequencing_service import (
 from app.worker.tasks import process_chapter_task, verify_lessons_task
 
 router = APIRouter(prefix="/books/{book_id}/chapters", tags=["chapters"])
+
+
+def _dispatch_celery_task(task: Any, *args: str) -> None:
+    """Publish a task without allowing a down broker to make the API hang."""
+    try:
+        task.delay(*args)
+    except CeleryBrokerError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Background worker unavailable. Start Redis and Celery, then retry.",
+        ) from exc
 
 
 @router.get("", response_model=list[ChapterResponse])
@@ -131,9 +143,9 @@ def request_episode_generation(
         idempotency_key=resolved_key,
     )
     if lesson_job is not None:
-        verify_lessons_task.delay(str(lesson_job.id), str(chapter.id))
+        _dispatch_celery_task(verify_lessons_task, str(lesson_job.id), str(chapter.id))
     if dispatch_job is not None:
-        process_chapter_task.delay(str(dispatch_job.id))
+        _dispatch_celery_task(process_chapter_task, str(dispatch_job.id))
 
     target_job = next(
         (j for j in scheduled_jobs if j.chapter_id == chapter.id),
@@ -174,9 +186,9 @@ def open_chapter(
         idempotency_key=resolved_key,
     )
     if lesson_job_id is not None:
-        verify_lessons_task.delay(str(lesson_job_id), str(chapter.id))
+        _dispatch_celery_task(verify_lessons_task, str(lesson_job_id), str(chapter.id))
     if dispatch_job_id is not None:
-        process_chapter_task.delay(str(dispatch_job_id))
+        _dispatch_celery_task(process_chapter_task, str(dispatch_job_id))
     return response
 
 

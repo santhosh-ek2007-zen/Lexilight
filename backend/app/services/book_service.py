@@ -229,22 +229,29 @@ def delete_book(
     user_id: uuid.UUID,
     storage: PrivateLocalStorage,
 ) -> None:
-    """Delete a user's book, cascade child records, and clean up private PDF storage."""
+    """Delete a user's book, revoke any active Celery tasks, cascade child records, and clean up PDF storage."""
     book = get_owned_book(db, book_id=book_id, user_id=user_id)
 
-    active_jobs = (
-        db.scalar(
-            select(func.count(ProcessingJob.id)).where(
+    active_task_ids = [
+        task_id
+        for task_id in db.scalars(
+            select(ProcessingJob.celery_task_id).where(
                 ProcessingJob.book_id == book.id,
                 ProcessingJob.status.in_(["pending", "processing", "queued", "running"]),
+                ProcessingJob.celery_task_id.is_not(None),
             )
-        )
-        or 0
-    )
-    if active_jobs > 0:
-        raise ConflictError(
-            "Cannot delete book while a processing job is actively running."
-        )
+        ).all()
+        if task_id
+    ]
+    if active_task_ids:
+        try:
+            from app.worker.celery_app import celery_app
+
+            for task_id in active_task_ids:
+                celery_app.control.revoke(task_id, terminate=True)
+        except Exception:
+            # Best-effort revocation; book deletion should still proceed.
+            pass
 
     storage_key = book.storage_key
     db.delete(book)

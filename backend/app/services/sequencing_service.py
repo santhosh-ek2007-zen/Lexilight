@@ -198,14 +198,29 @@ def commit_validated_story_state(
     episode_row: StoryEpisode,
     chapter_index: int,
 ) -> StoryState:
-    """Persist a new StoryState using DB row locking (Postgres) + optimistic concurrency control."""
+    """Persist one validated state transition in the caller's transaction.
+
+    The caller must commit this session.  The Bible CAS and StoryState insert are
+    deliberately kept in the same transaction so a failed insert cannot leave a
+    version bump behind.
+    """
+    if updated_state.version != expected_version + 1:
+        raise OptimisticLockError(
+            f"Invalid StoryState transition for StoryBible {bible.id}: "
+            f"expected next version {expected_version + 1}, "
+            f"received {updated_state.version}."
+        )
+
     bind = db.get_bind()
+    locked_bible = bible
     if bind is not None and bind.dialect.name != "sqlite":
-        db.scalar(
+        locked_bible = db.scalar(
             select(StoryBible)
             .where(StoryBible.id == bible.id)
             .with_for_update()
         )
+        if locked_bible is None:
+            raise OptimisticLockError(f"StoryBible {bible.id} no longer exists.")
 
     cas_result = db.execute(
         update(StoryBible)
@@ -216,14 +231,31 @@ def commit_validated_story_state(
         .values(state_version=updated_state.version)
     )
     if cas_result.rowcount != 1:
+        actual_version = db.scalar(
+            select(StoryBible.state_version).where(StoryBible.id == bible.id)
+        )
+        _LOGGER.warning(
+            "StoryBible optimistic lock conflict",
+            extra={
+                "structured_data": {
+                    "story_bible_id": str(bible.id),
+                    "book_id": str(bible.book_id),
+                    "expected_version": expected_version,
+                    "actual_version": actual_version,
+                    "updated_version": updated_state.version,
+                    "chapter_id": str(episode_row.chapter_id),
+                }
+            },
+        )
         raise OptimisticLockError(
             f"Optimistic lock conflict updating StoryBible {bible.id}: "
-            f"expected state_version={expected_version}."
+            f"expected state_version={expected_version}, "
+            f"actual state_version={actual_version}."
         )
 
     state_row = StoryState(
         story_bible_id=bible.id,
-        book_id=bible.book_id,
+        book_id=locked_bible.book_id,
         version=updated_state.version,
         last_validated_episode_id=episode_row.id,
         last_validated_chapter_index=chapter_index,
@@ -231,6 +263,26 @@ def commit_validated_story_state(
     )
     db.add(state_row)
     return state_row
+
+
+def claim_processing_job(db: Session, *, job_id: uuid.UUID) -> bool:
+    """Atomically claim a pending job; safe across Celery worker processes."""
+    result = db.execute(
+        update(ProcessingJob)
+        .where(
+            ProcessingJob.id == job_id,
+            ProcessingJob.status == JOB_STATUS_PENDING,
+        )
+        .values(
+            status=JOB_STATUS_PROCESSING,
+            started_at=datetime.now(timezone.utc),
+            current_stage="claimed",
+        )
+    )
+    if result.rowcount != 1:
+        return False
+    db.commit()
+    return True
 
 
 def create_or_get_idempotent_job(

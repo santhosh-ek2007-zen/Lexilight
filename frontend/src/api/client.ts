@@ -16,6 +16,7 @@ import type {
   TokenResponse,
   User,
   VocabularyLookupResult,
+  VoiceTeachBackAttempt,
 } from '../types/api';
 
 const API_BASE = '/api';
@@ -307,5 +308,64 @@ export const api = {
   getLearningProgress(token: string, bookId?: string): Promise<LearningProgress> {
     const qs = bookId ? `?book_id=${encodeURIComponent(bookId)}` : '';
     return request<LearningProgress>(`/progress${qs}`, {}, token);
+  },
+
+  submitVoiceTeachBack(
+    token: string,
+    bookId: string,
+    chapterId: string,
+    audioBlob: Blob,
+    filename: string,
+    durationSeconds: number,
+  ): Promise<VoiceTeachBackAttempt> {
+    const form = new FormData();
+    form.append('audio', audioBlob, filename);
+    form.append('duration_seconds', durationSeconds.toFixed(1));
+    return request<VoiceTeachBackAttempt>(
+      `/books/${bookId}/chapters/${chapterId}/voice-teach-back`,
+      {
+        method: 'POST',
+        body: form,
+      },
+      token,
+    );
+  },
+
+  listVoiceTeachBackHistory(
+    token: string,
+    bookId: string,
+    chapterId: string,
+  ): Promise<VoiceTeachBackAttempt[]> {
+    return request<VoiceTeachBackAttempt[]>(
+      `/books/${bookId}/chapters/${chapterId}/voice-teach-back/history`,
+      {},
+      token,
+    );
+  },
+
+  deleteVoiceTeachBackAudio(
+    token: string,
+    bookId: string,
+    chapterId: string,
+    attemptId: string,
+  ): Promise<VoiceTeachBackAttempt> {
+    return request<VoiceTeachBackAttempt>(
+      `/books/${bookId}/chapters/${chapterId}/voice-teach-back/${attemptId}/audio`,
+      { method: 'DELETE' },
+      token,
+    );
+  },
+
+  deleteVoiceTeachBackAttempt(
+    token: string,
+    bookId: string,
+    chapterId: string,
+    attemptId: string,
+  ): Promise<void> {
+    return request<void>(
+      `/books/${bookId}/chapters/${chapterId}/voice-teach-back/${attemptId}`,
+      { method: 'DELETE' },
+      token,
+    );
   },
 };

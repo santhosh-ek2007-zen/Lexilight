@@ -30,6 +30,7 @@ from app.services.sequencing_service import (
     JOB_STATUS_PENDING,
     JOB_STATUS_PROCESSING,
     build_state_with_failed_recaps,
+    claim_processing_job,
     commit_validated_story_state,
     recover_stale_jobs,
 )
@@ -688,3 +689,89 @@ def test_optimistic_concurrency_control_and_concurrent_job_submissions(
             jobs = client.get(f"/api/books/{book_id}/jobs", headers=headers).json()
             ch2_jobs = [j for j in jobs if j["chapter_id"] == str(ch2_id) and j["job_type"] == "chapter_episode_pipeline"]
             assert len(ch2_jobs) == 1
+
+
+def test_initial_state_and_atomic_transition_rollback(tmp_path: Path, sample_book_pdf: Path) -> None:
+    app, _ = _make_phase2_app(tmp_path, provider_factory=_chapter_aware_provider_factory())
+
+    with TestClient(app) as client:
+        _, headers = _register_and_headers(client, "atomic-state@example.com", "Atomic State")
+        with sample_book_pdf.open("rb") as f:
+            book = client.post(
+                "/api/books",
+                headers=headers,
+                files={"file": ("atomic.pdf", f, "application/pdf")},
+            ).json()
+
+        book_id = uuid.UUID(book["id"])
+        chapter_id = uuid.UUID(book["chapters"][0]["id"])
+        with app.state.session_factory() as db:
+            bible = db.scalar(select(StoryBible).where(StoryBible.book_id == book_id))
+            states = db.scalars(
+                select(StoryState).where(StoryState.story_bible_id == bible.id)
+            ).all()
+            assert bible.state_version == 0
+            assert [state.version for state in states] == [0]
+
+            episode = StoryEpisode(
+                book_id=book_id,
+                chapter_id=chapter_id,
+                story_bible_id=bible.id,
+                episode_code="atomic-rollback",
+                chapter_index=1,
+                episode_title="Atomic rollback",
+                status="validated",
+            )
+            db.add(episode)
+            db.flush()
+            commit_validated_story_state(
+                db,
+                bible=bible,
+                expected_version=0,
+                updated_state=DynamicStoryState(version=1, current_plot_position="v1"),
+                episode_row=episode,
+                chapter_index=1,
+            )
+            db.rollback()
+
+            db.expire_all()
+            bible = db.scalar(select(StoryBible).where(StoryBible.book_id == book_id))
+            states = db.scalars(
+                select(StoryState)
+                .where(StoryState.story_bible_id == bible.id)
+                .order_by(StoryState.version)
+            ).all()
+            assert bible.state_version == 0
+            assert [state.version for state in states] == [0]
+
+
+def test_job_claim_is_single_winner_for_duplicate_delivery(
+    tmp_path: Path, sample_book_pdf: Path
+) -> None:
+    app, _ = _make_phase2_app(tmp_path, provider_factory=_chapter_aware_provider_factory())
+
+    with TestClient(app) as client:
+        _, headers = _register_and_headers(client, "claim@example.com", "Claim User")
+        with sample_book_pdf.open("rb") as f:
+            book = client.post(
+                "/api/books",
+                headers=headers,
+                files={"file": ("claim.pdf", f, "application/pdf")},
+            ).json()
+
+        with app.state.session_factory() as db:
+            book_row = db.scalar(select(Book).where(Book.id == uuid.UUID(book["id"])))
+            job = ProcessingJob(
+                user_id=book_row.user_id,
+                book_id=uuid.UUID(book["id"]),
+                chapter_id=uuid.UUID(book["chapters"][0]["id"]),
+                status=JOB_STATUS_PENDING,
+            )
+            db.add(job)
+            db.commit()
+            job_id = job.id
+
+            assert claim_processing_job(db, job_id=job_id) is True
+            assert claim_processing_job(db, job_id=job_id) is False
+            refreshed = db.scalar(select(ProcessingJob).where(ProcessingJob.id == job_id))
+            assert refreshed.status == JOB_STATUS_PROCESSING

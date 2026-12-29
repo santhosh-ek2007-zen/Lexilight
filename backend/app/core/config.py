@@ -103,11 +103,23 @@ class Settings:
     celery_retry_backoff_max: int = 300
     celery_worker_concurrency: int = 2
     celery_job_stale_timeout_seconds: int = 900
+    celery_broker_connection_timeout: float = 3.0
     auto_prepare_next_chapter: bool = True
+
+    # Phase 7 Voice Teach-It-Back Settings
+    sarvam_stt_url: str = "https://api.sarvam.ai/speech-to-text"
+    sarvam_stt_model: str = "saarika:v2.5"
+    voice_max_upload_size_mb: int = 10
+    voice_max_duration_seconds: int = 300
+    voice_audio_retention_hours: int = 0
 
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_size_mb * 1024 * 1024
+
+    @property
+    def voice_max_upload_bytes(self) -> int:
+        return self.voice_max_upload_size_mb * 1024 * 1024
 
     def validate_for_live_ai(self) -> None:
         """Ensure required AI credentials and limits are configured before live calls."""
@@ -184,5 +196,15 @@ class Settings:
             celery_job_stale_timeout_seconds=_parse_int(
                 env, "CELERY_JOB_STALE_TIMEOUT_SECONDS", 900
             ),
+            celery_broker_connection_timeout=float(
+                env.get("CELERY_BROKER_CONNECTION_TIMEOUT", "3.0")
+            ),
             auto_prepare_next_chapter=_parse_bool(env, "AUTO_PREPARE_NEXT_CHAPTER", True),
+            sarvam_stt_url=env.get(
+                "SARVAM_STT_URL", "https://api.sarvam.ai/speech-to-text"
+            ).strip(),
+            sarvam_stt_model=env.get("SARVAM_STT_MODEL", "saarika:v2.5").strip(),
+            voice_max_upload_size_mb=_parse_int(env, "VOICE_MAX_UPLOAD_SIZE_MB", 10),
+            voice_max_duration_seconds=_parse_int(env, "VOICE_MAX_DURATION_SECONDS", 300),
+            voice_audio_retention_hours=_parse_int(env, "VOICE_AUDIO_RETENTION_HOURS", 0),
         )

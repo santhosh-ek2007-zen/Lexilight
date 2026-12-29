@@ -13,6 +13,7 @@
   - **Case Studies:** Practical situations per chapter with rich explanatory feedback (`principles_applied`, `missed_principles`, `score`).
   - **Spaced Repetition:** Day 1 → Day 3 → Day 7 → adaptive review scheduling with persisted `ReviewHistory`; each review generates a brand-new practical situation testing the same underlying lesson without repeating the original case study.
   - **Progress Dashboard:** Tracks `chapters_read`, `lessons_studied`, `questions_answered`, `case_studies_completed`, `reviews_due`, and `reviews_completed`, explicitly distinguishing **reading completion** from **demonstrated understanding**.
+- **Phase 5 — Voice-Based Teach It Back:** Optional browser audio recording (`MediaRecorder`) with start/stop controls, live timer, permission handling, preview, and 5-minute / 10 MB limits; Sarvam Speech-to-Text integration with language detection and error handling; evaluation grounded in verified source lessons without requiring exact wording; structured feedback (understood, missed, misunderstood, practical understanding, suggestions, recommended revision); and transcript/evaluation history with configurable audio retention and immediate deletion policies.
 
 ## Quickstart (Docker Compose — Recommended)
 
@@ -68,10 +69,10 @@ Copy-Item .env.example .env
 
 ```powershell
 cd backend
-.\.venv\Scripts\celery.exe -A app.worker.celery_app:celery_app worker --loglevel=info --pool=solo
+.\.venv\Scripts\celery.exe -A app.worker.celery_app:celery_app worker --loglevel=info --pool=threads --concurrency=4
 ```
 
-> Note: `--pool=solo` is required/recommended on Windows for Celery.
+> Note: `--pool=threads --concurrency=4` is recommended on Windows so I/O-bound AI, DB, and Redis tasks (like fast-path lesson verification and sequential chapter processing) run concurrently instead of blocking one-by-one.
 
 ### 4. Frontend (Terminal 3)
 
@@ -112,4 +113,5 @@ npm run build
 - [Phase 2 — Backend & Minimal Reader](docs/phase2_backend_and_reader.md)
 - [Phase 3 — Async Workers, Sequencing & Resilience](docs/phase3_async_workers_and_sequencing.md)
 - [Phase 4 — Learning Engine](docs/phase4_learning_engine.md)
+- [Phase 7 — Voice-Based Teach It Back](docs/phase4_voice_teach_back.md)
 - [Reader Testing Guide](docs/reader_testing_guide.md)

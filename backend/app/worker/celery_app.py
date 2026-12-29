@@ -88,6 +88,13 @@ def apply_celery_settings(app: Celery, settings: Settings) -> Celery:
         task_eager_propagates=False,
         worker_concurrency=settings.celery_worker_concurrency,
         broker_connection_retry_on_startup=True,
+        broker_connection_timeout=settings.celery_broker_connection_timeout,
+        broker_connection_max_retries=1,
+        broker_transport_options={
+            "socket_connect_timeout": settings.celery_broker_connection_timeout,
+            "socket_timeout": settings.celery_broker_connection_timeout,
+        },
+        task_publish_retry=False,
         result_expires=86400,
     )
     return app

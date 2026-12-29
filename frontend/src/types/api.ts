@@ -333,3 +333,27 @@ export interface ChapterOpenResponse {
   active_job: ProcessingJob | null;
   lesson_job: ProcessingJob | null;
 }
+
+export interface VoiceTeachBackAttempt {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  transcript: string;
+  detected_language: string | null;
+  duration_seconds: number | null;
+  audio_mime_type: string | null;
+  audio_size_bytes: number | null;
+  audio_retained: boolean;
+  audio_deleted_at: string | null;
+  audio_retention_expires_at: string | null;
+  score: number | null;
+  overall_summary: string | null;
+  correctly_explained: string[];
+  missing_concepts: string[];
+  misunderstandings: string[];
+  incorrect_interpretations: string[];
+  practical_understanding: string | null;
+  suggestions_for_improvement: string[];
+  recommended_revision: string[];
+  created_at: string;
+}

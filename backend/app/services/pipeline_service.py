@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from collections import OrderedDict
 from collections.abc import Callable
 from datetime import datetime, timezone
+from pathlib import Path
+from threading import Lock
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -28,6 +31,7 @@ from app.core.exceptions import (
     AIValidationError,
     LexiLightError,
     OptimisticLockError,
+    PipelineError,
     SpendingLimitExceededError,
 )
 from app.core.logging import get_logger, redact_secrets
@@ -55,12 +59,38 @@ from app.services.sequencing_service import (
     JOB_STATUS_PROCESSING,
     build_state_with_failed_recaps,
     commit_validated_story_state,
+    claim_processing_job,
     find_next_chapter_job_to_dispatch,
     get_blocking_preceding_chapter,
 )
 from app.storage.local import PrivateLocalStorage
 
 _LOGGER = get_logger("services.pipeline")
+
+_PDF_CACHE_MAX_SIZE = 4
+_pdf_cache: OrderedDict[tuple[str, int, int], ExtractedBook] = OrderedDict()
+_pdf_cache_lock = Lock()
+
+
+def _extract_pdf_cached(pdf_path: Path) -> ExtractedBook:
+    """Extract PDF with a small in-process LRU cache keyed by path, mtime, and size."""
+    resolved = pdf_path.resolve()
+    stat = resolved.stat()
+    cache_key = (str(resolved), stat.st_mtime_ns, stat.st_size)
+    with _pdf_cache_lock:
+        cached = _pdf_cache.get(cache_key)
+        if cached is not None:
+            _pdf_cache.move_to_end(cache_key)
+            _LOGGER.info("Using cached PDF extraction for %s", resolved.name)
+            return cached
+
+    extracted = extract_pdf(resolved)
+    with _pdf_cache_lock:
+        _pdf_cache[cache_key] = extracted
+        _pdf_cache.move_to_end(cache_key)
+        while len(_pdf_cache) > _PDF_CACHE_MAX_SIZE:
+            _pdf_cache.popitem(last=False)
+    return extracted
 
 
 def _update_job_stage(
@@ -147,7 +177,7 @@ def run_pdf_extraction_stage(
 ) -> ExtractedBook:
     """Extract PDF pages and update book metadata if needed."""
     pdf_path = storage.resolve_path(book.storage_key)
-    extracted_book = extract_pdf(pdf_path)
+    extracted_book = _extract_pdf_cached(pdf_path)
     if book.total_pages != extracted_book.total_pages:
         book.total_pages = extracted_book.total_pages
         book.empty_pages = extracted_book.empty_pages
@@ -214,7 +244,7 @@ def run_lesson_extraction_and_verification(
             return _lesson_rows_to_verified(list(existing_verified)), by_code, 0
 
     pdf_path = storage.resolve_path(book.storage_key)
-    extracted_book = extract_pdf(pdf_path)
+    extracted_book = _extract_pdf_cached(pdf_path)
     chapter_content = extract_chapter_content(extracted_book, _chapter_to_boundary(chapter))
 
     provider = provider_factory() if provider_factory is not None else None
@@ -443,9 +473,14 @@ def execute_chapter_pipeline_job(
             db.commit()
             return
 
-        job.status = JOB_STATUS_PROCESSING
-        if job.started_at is None:
-            job.started_at = datetime.now(timezone.utc)
+        if not claim_processing_job(db, job_id=job.id):
+            _LOGGER.info(
+                "Skipping duplicate delivery for job %s; it is no longer pending.", job_id
+            )
+            return
+        job = db.scalar(select(ProcessingJob).where(ProcessingJob.id == job_id))
+        if job is None:
+            return
         job.current_stage = "extracting_chapter"
         chapter.status = "processing"
         db.commit()
@@ -558,15 +593,19 @@ def execute_chapter_pipeline_job(
 
             for mapping in ep.lesson_mappings:
                 lesson_row = lesson_rows_by_code.get(mapping.lesson_id)
-                if lesson_row is not None:
-                    db.add(
-                        StoryLessonLink(
-                            story_episode_id=ep_row.id,
-                            lesson_id=lesson_row.id,
-                            story_passage=mapping.story_passage,
-                            how_lesson_is_taught=mapping.how_lesson_is_taught,
-                        )
+                if lesson_row is None or lesson_row.id is None:
+                    raise PipelineError(
+                        "Story episode contains a lesson mapping that was not resolved "
+                        f"to a persisted verified lesson: {mapping.lesson_id}"
                     )
+                db.add(
+                    StoryLessonLink(
+                        story_episode_id=ep_row.id,
+                        lesson_id=lesson_row.id,
+                        story_passage=mapping.story_passage,
+                        how_lesson_is_taught=mapping.how_lesson_is_taught,
+                    )
+                )
 
             commit_validated_story_state(
                 db,
@@ -667,7 +706,19 @@ def execute_chapter_pipeline_job(
         )
     except (SpendingLimitExceededError, OptimisticLockError, LexiLightError, Exception) as exc:
         safe_err = redact_secrets(str(exc), (settings.sarvam_api_key,))
-        _LOGGER.exception("Pipeline job %s failed: %s", job_id, safe_err)
+        _LOGGER.exception(
+            "Pipeline job failed",
+            extra={
+                "structured_data": {
+                    "processing_job_id": str(job_id),
+                    "chapter_id": str(chapter.id) if chapter is not None else None,
+                    "celery_task_id": job.celery_task_id if job is not None else None,
+                    "retry_count": job.retry_count if job is not None else None,
+                    "error_type": type(exc).__name__,
+                    "error": safe_err,
+                }
+            },
+        )
         db.rollback()
         if job is not None:
             refreshed_job = db.scalar(select(ProcessingJob).where(ProcessingJob.id == job_id))

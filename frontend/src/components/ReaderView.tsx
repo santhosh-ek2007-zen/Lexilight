@@ -7,6 +7,9 @@ import type {
   RecallAttemptResult,
   VocabularyLookupResult,
 } from '../types/api';
+import { ElectricButton } from './buttons/ElectricButton';
+import { OpenBook } from './reader/OpenBook';
+import { VoiceTeachBack } from './VoiceTeachBack';
 
 interface ReaderViewProps {
   token: string;
@@ -61,6 +64,10 @@ export function ReaderView({
   const [vocabLoading, setVocabLoading] = useState(false);
   const [vocabResult, setVocabResult] = useState<VocabularyLookupResult | null>(null);
   const [vocabError, setVocabError] = useState<string | null>(null);
+  const [pageProgress, setPageProgress] = useState<{ index: number; total: number }>({
+    index: 0,
+    total: 1,
+  });
 
   async function loadReaderData() {
     setError(null);
@@ -165,13 +172,16 @@ export function ReaderView({
   async function handleSaveProgress(markCompleted: boolean) {
     if (!reader) return;
     const mode = reader.episode && activeTab === 'story' ? 'story' : 'fallback_lessons';
-    const scrollPos = Math.min(
-      1,
-      Math.max(
-        0,
-        window.scrollY / Math.max(1, document.documentElement.scrollHeight - window.innerHeight),
-      ),
-    );
+    const scrollPos =
+      mode === 'story' && pageProgress.total > 1
+        ? Math.min(1, Math.max(0, pageProgress.index / (pageProgress.total - 1)))
+        : Math.min(
+            1,
+            Math.max(
+              0,
+              window.scrollY / Math.max(1, document.documentElement.scrollHeight - window.innerHeight),
+            ),
+          );
     try {
       const saved = await api.saveReadingProgress(
         token,
@@ -270,31 +280,6 @@ export function ReaderView({
     } finally {
       setVocabLoading(false);
     }
-  }
-
-  function renderSelectableParagraph(para: string, key: string | number) {
-    const tokens = para.split(/(\s+)/);
-    let wordIndex = 0;
-    return (
-      <p key={key}>
-        {tokens.map((tok, i) => {
-          if (/^\s+$/.test(tok) || !tok) {
-            return <span key={i}>{tok}</span>;
-          }
-          const pos = wordIndex++;
-          return (
-            <span
-              key={i}
-              className="vocab-word"
-              title="Click for contextual meaning"
-              onClick={() => handleWordSelect(tok, para, pos)}
-            >
-              {tok}
-            </span>
-          );
-        })}
-      </p>
-    );
   }
 
   if (loading) {
@@ -402,11 +387,16 @@ export function ReaderView({
         </div>
       )}
 
-      {!hasStory && reader.fallback && (
+      {!hasStory && reader.fallback && !isJobActive(job?.status) && (
         <div className="alert alert-warning" role="status">
           <strong>Story Unavailable — Verified Lesson Fallback Active:</strong>{' '}
           {reader.fallback.message} (Preserved Story Bible state v
           {reader.fallback.preserved_state_version})
+          {reader.fallback.failure_reasons.length > 0 && (
+            <div style={{ marginTop: '0.35rem', fontSize: '0.84rem', opacity: 0.9 }}>
+              Reason: {reader.fallback.failure_reasons.join('; ')}
+            </div>
+          )}
         </div>
       )}
 
@@ -453,82 +443,71 @@ export function ReaderView({
           aria-labelledby="tab-story"
           hidden={activeTab !== 'story'}
         >
-          <article className="story-paper">
-            <div className="story-meta">
-              <span className="pill">Episode {reader.episode.chapter_index}</span>
-              {reader.episode.state_version_after !== null && (
-                <span className="muted">
-                  Story Bible State v{reader.episode.state_version_after}
-                </span>
+          {(vocabLoading || vocabResult || vocabError) && (
+            <aside className="vocab-popover" aria-live="polite">
+              <div className="vocab-popover-header">
+                <strong>
+                  {vocabLoading
+                    ? 'Looking up contextual meaning…'
+                    : vocabResult
+                      ? `${vocabResult.word} (${vocabResult.part_of_speech})`
+                      : 'Vocabulary Lookup'}
+                </strong>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setVocabResult(null);
+                    setVocabError(null);
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+              {vocabError && <p className="error-text">{vocabError}</p>}
+              {vocabResult && !vocabLoading && (
+                <>
+                  <p>
+                    <strong>Definition:</strong> {vocabResult.concise_definition}
+                  </p>
+                  <p>
+                    <strong>In this paragraph:</strong> {vocabResult.contextual_explanation}
+                  </p>
+                  <span className="muted" style={{ fontSize: '0.78rem' }}>
+                    {vocabResult.cache_hit ? 'Cached (Redis)' : 'Fresh from Sarvam'} · pos{' '}
+                    {vocabResult.word_position} · {vocabResult.model_version}
+                  </span>
+                </>
               )}
-            </div>
-            <h2 className="story-title">{reader.episode.episode_title}</h2>
-            <p className="muted" style={{ fontSize: '0.85rem', marginBottom: '0.75rem' }}>
-              Tip: Click any word in the story to see its contextual meaning.
-            </p>
-            {(vocabLoading || vocabResult || vocabError) && (
-              <aside className="vocab-popover" aria-live="polite">
-                <div className="vocab-popover-header">
-                  <strong>
-                    {vocabLoading
-                      ? 'Looking up contextual meaning…'
-                      : vocabResult
-                        ? `${vocabResult.word} (${vocabResult.part_of_speech})`
-                        : 'Vocabulary Lookup'}
-                  </strong>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => {
-                      setVocabResult(null);
-                      setVocabError(null);
-                    }}
-                  >
-                    Close
-                  </button>
-                </div>
-                {vocabError && <p className="error-text">{vocabError}</p>}
-                {vocabResult && !vocabLoading && (
-                  <>
-                    <p>
-                      <strong>Definition:</strong> {vocabResult.concise_definition}
-                    </p>
-                    <p>
-                      <strong>In this paragraph:</strong> {vocabResult.contextual_explanation}
-                    </p>
-                    <span className="muted" style={{ fontSize: '0.78rem' }}>
-                      {vocabResult.cache_hit ? 'Cached (Redis)' : 'Fresh from Sarvam'} · pos{' '}
-                      {vocabResult.word_position} · {vocabResult.model_version}
-                    </span>
-                  </>
-                )}
-              </aside>
-            )}
-            <div className="story-prose">
-              {reader.episode.narrative_text
-                .split(/\n\n+/)
-                .filter((p) => p.trim())
-                .map((para, idx) => renderSelectableParagraph(para, idx))}
-            </div>
+            </aside>
+          )}
 
-            {reader.episode.lesson_links.length > 0 && (
-              <aside className="lesson-woven-panel" aria-label="Lessons woven into this story">
-                <h3>How Lessons Were Woven Into This Story</h3>
-                <ul className="woven-list">
-                  {reader.episode.lesson_links.map((link) => (
-                    <li key={link.lesson_id} className="woven-item">
-                      <strong>{link.concept}</strong>
-                      <p>{link.how_lesson_is_taught}</p>
-                      <blockquote>“{link.story_passage}”</blockquote>
-                      <p className="muted">
-                        Book source (p. {link.source_pages.join(', ')}): “{link.source_quote}”
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </aside>
-            )}
-          </article>
+          <OpenBook
+            chapterIndex={reader.episode.chapter_index}
+            episodeTitle={reader.episode.episode_title}
+            narrativeText={reader.episode.narrative_text}
+            stateVersion={reader.episode.state_version_after}
+            onWordClick={handleWordSelect}
+            onPageChange={(index, total) => setPageProgress({ index, total })}
+          />
+
+          {reader.episode.lesson_links.length > 0 && (
+            <aside className="card lesson-woven-panel" aria-label="Lessons woven into this story">
+              <h3>How Lessons Were Woven Into This Story</h3>
+              <ul className="woven-list">
+                {reader.episode.lesson_links.map((link) => (
+                  <li key={link.lesson_id} className="woven-item">
+                    <strong>{link.concept}</strong>
+                    <p>{link.how_lesson_is_taught}</p>
+                    <blockquote>“{link.story_passage}”</blockquote>
+                    <p className="muted">
+                      Book source (p. {link.source_pages.join(', ')}): “{link.source_quote}”
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          )}
         </div>
       )}
 
@@ -670,6 +649,13 @@ export function ReaderView({
                 )}
               </section>
             )}
+
+            <VoiceTeachBack
+              token={token}
+              bookId={bookId}
+              chapterId={chapterId}
+              chapterTitle={reader.chapter_title}
+            />
           </div>
         </div>
       )}

@@ -1,9 +1,11 @@
 import { useId, useRef, useState } from 'react';
 import { api, ApiError } from '../api/client';
-import type { BookDetail, BookSummary } from '../types/api';
+import type { BookDetail, BookSummary, User } from '../types/api';
+import { ElectricButton } from './buttons/ElectricButton';
 
 interface BookLibraryProps {
   token: string;
+  user: User | null;
   books: BookSummary[];
   loading: boolean;
   onSelectBook: (bookId: string) => void;
@@ -13,6 +15,7 @@ interface BookLibraryProps {
 
 export function BookLibrary({
   token,
+  user,
   books,
   loading,
   onSelectBook,
@@ -79,101 +82,137 @@ export function BookLibrary({
     }
   }
 
+  const firstName = user?.full_name?.split(' ')[0] || 'Reader';
+
   return (
-    <div className="library-grid">
-      <section className="card upload-card" aria-labelledby="upload-heading">
-        <h2 id="upload-heading">Upload a PDF Book</h2>
-        <p className="muted">
-          PDFs are stored privately, validated for structure, and scanned for chapter boundaries.
-        </p>
-
-        {uploadError && (
-          <div className="alert alert-error" role="alert">
-            {uploadError}
-          </div>
-        )}
-
-        <form onSubmit={handleUpload} className="stack-form">
-          <div className="field">
-            <label htmlFor={fileId}>PDF file</label>
-            <input
-              ref={fileInputRef}
-              id={fileId}
-              name="file"
-              type="file"
-              accept=".pdf,application/pdf"
-              required
-              onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor={titleId}>Custom title (optional)</label>
-            <input
-              id={titleId}
-              name="title"
-              type="text"
-              placeholder="Defaults to PDF title"
-              value={titleOverride}
-              onChange={(e) => setTitleOverride(e.target.value)}
-            />
-          </div>
-
-          <button type="submit" className="btn-primary" disabled={uploading}>
-            {uploading ? 'Extracting PDF & Chapters…' : 'Upload & Detect Chapters'}
-          </button>
-        </form>
-      </section>
-
-      <section className="card library-card" aria-labelledby="library-heading">
-        <div className="section-header">
-          <h2 id="library-heading">Your Library</h2>
-          <span className="pill">{books.length} books</span>
+    <div className="dashboard-layout">
+      <section className="welcome-banner">
+        <div>
+          <span className="eyebrow">Personal Digital Library</span>
+          <h1 className="welcome-title">Welcome back, {firstName}.</h1>
+          <p className="muted">
+            Select a book to continue reading or upload a PDF to detect chapters and generate grounded story episodes.
+          </p>
         </div>
-
-        {loading ? (
-          <p className="muted">Loading your books…</p>
-        ) : books.length === 0 ? (
-          <div className="empty-state">
-            <p>No books uploaded yet. Upload a digital PDF to begin.</p>
+        <div className="welcome-stats">
+          <div className="stat-chip">
+            <span className="stat-value">{books.length}</span>
+            <span className="stat-label">{books.length === 1 ? 'Book' : 'Books'}</span>
           </div>
-        ) : (
-          <ul className="book-list">
-            {books.map((book) => (
-              <li key={book.id} className="book-item">
-                <div className="book-meta">
-                  <h3>{book.title}</h3>
-                  <p className="muted">
-                    {book.author} · {book.total_pages} pages · {book.chapter_count} chapters (
-                    {book.confirmed_chapters} confirmed)
-                  </p>
-                  <p className="spend-line">
-                    AI Spend: ${book.current_spend_usd.toFixed(4)} / $
-                    {book.spending_limit_usd.toFixed(2)}
-                  </p>
-                </div>
-                <div className="book-actions">
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    onClick={() => onSelectBook(book.id)}
-                  >
-                    Open Chapters
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-danger-outline"
-                    onClick={() => openDeleteConfirm(book)}
-                    aria-label={`Delete ${book.title}`}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+          {books.length > 0 && (
+            <div className="stat-chip">
+              <span className="stat-value">
+                {books.reduce((acc, b) => acc + b.confirmed_chapters, 0)}
+              </span>
+              <span className="stat-label">Confirmed Chapters</span>
+            </div>
+          )}
+        </div>
       </section>
+
+      <div className="library-grid">
+        <section className="card upload-card" aria-labelledby="upload-heading">
+          <h2 id="upload-heading">Add a Book</h2>
+          <p className="muted">
+            Upload a digital PDF. LexiLight stores it privately and detects chapter boundaries for sequential generation.
+          </p>
+
+          {uploadError && (
+            <div className="alert alert-error" role="alert">
+              {uploadError}
+            </div>
+          )}
+
+          <form onSubmit={handleUpload} className="stack-form">
+            <div className="field">
+              <label htmlFor={fileId}>PDF file</label>
+              <input
+                ref={fileInputRef}
+                id={fileId}
+                name="file"
+                type="file"
+                accept=".pdf,application/pdf"
+                required
+                onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor={titleId}>Custom title (optional)</label>
+              <input
+                id={titleId}
+                name="title"
+                type="text"
+                placeholder="Defaults to PDF title"
+                value={titleOverride}
+                onChange={(e) => setTitleOverride(e.target.value)}
+              />
+            </div>
+
+            <ElectricButton
+              type="submit"
+              variant="primary"
+              fullWidth
+              loading={uploading}
+            >
+              {uploading ? 'Extracting PDF & Chapters…' : 'Upload & Detect Chapters'}
+            </ElectricButton>
+          </form>
+        </section>
+
+        <section className="card library-card" aria-labelledby="library-heading">
+          <div className="section-header">
+            <h2 id="library-heading">My Library</h2>
+            <span className="pill">{books.length} {books.length === 1 ? 'book' : 'books'}</span>
+          </div>
+
+          {loading ? (
+            <p className="muted">Loading your books…</p>
+          ) : books.length === 0 ? (
+            <div className="empty-state">
+              <p>No books uploaded yet. Upload a digital PDF on the left to begin.</p>
+            </div>
+          ) : (
+            <ul className="book-list">
+              {books.map((book) => (
+                <li key={book.id} className="book-item">
+                  <div className="book-cover-mini" aria-hidden="true">
+                    <span>{book.title.slice(0, 1).toUpperCase()}</span>
+                  </div>
+                  <div className="book-meta">
+                    <h3>{book.title}</h3>
+                    <p className="muted">
+                      {book.author || 'Unknown author'} · {book.total_pages} pages ·{' '}
+                      {book.chapter_count} chapters ({book.confirmed_chapters} confirmed)
+                    </p>
+                    <p className="spend-line">
+                      AI Spend: ${book.current_spend_usd.toFixed(4)} / $
+                      {book.spending_limit_usd.toFixed(2)}
+                    </p>
+                  </div>
+                  <div className="book-actions">
+                    <ElectricButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => onSelectBook(book.id)}
+                    >
+                      Open Book
+                    </ElectricButton>
+                    <ElectricButton
+                      variant="danger"
+                      size="sm"
+                      onClick={() => openDeleteConfirm(book)}
+                      aria-label={`Delete ${book.title}`}
+                    >
+                      Delete
+                    </ElectricButton>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
 
       <dialog
         ref={deleteDialogRef}
@@ -181,8 +220,8 @@ export function BookLibrary({
         aria-labelledby={deleteHeadingId}
         onClose={() => setBookToDelete(null)}
       >
-        <h1 id={deleteHeadingId}>Delete book?</h1>
-        <p>
+        <h2 id={deleteHeadingId}>Delete book?</h2>
+        <p className="muted">
           This permanently removes <strong>{bookToDelete?.title}</strong>, its private PDF file,
           chapters, and generated story episodes.
         </p>
@@ -192,23 +231,23 @@ export function BookLibrary({
           </div>
         )}
         <div className="dialog-actions">
-          <button
-            type="button"
-            className="btn-secondary"
+          <ElectricButton
+            variant="secondary"
+            size="sm"
             autoFocus
             disabled={deleting}
             onClick={() => deleteDialogRef.current?.close()}
           >
             Cancel
-          </button>
-          <button
-            type="button"
-            className="btn-danger"
-            disabled={deleting}
+          </ElectricButton>
+          <ElectricButton
+            variant="danger"
+            size="sm"
+            loading={deleting}
             onClick={confirmDelete}
           >
             {deleting ? 'Deleting…' : 'Delete book'}
-          </button>
+          </ElectricButton>
         </div>
       </dialog>
     </div>
